@@ -54,7 +54,8 @@ COMMANDS = [
     ("approve", "Apply self-review suggestions: /approve 1 3 or /approve all"),
     ("reject", "Drop suggestions: /reject 2, or /reject for all"),
     ("details", "Full change + samples for a suggestion: /details 1"),
-    ("undo", "Undo the last approved change"),
+    ("undo", "Undo the last approved tuning change"),
+    ("undocode", "Revert the last self-written code change"),
     ("review", "Run the self-review now"),
     ("help", "All commands"),
 ]
@@ -382,6 +383,13 @@ def cmd_undo(chat_id: int, _args: str) -> None:
     send(chat_id, _esc(review.undo()))
 
 
+def cmd_undocode(chat_id: int, _args: str) -> None:
+    # Its own systemd unit: reverting restarts this remote too.
+    subprocess.run(["systemd-run", "--user", "--collect", f"--working-directory={ROOT}", sys.executable,
+                    "-m", "src.self_code", "--undo"], capture_output=True)
+    send(chat_id, "↩️ Reverting the last code change — I'll confirm in a moment.")
+
+
 def cmd_review(chat_id: int, _args: str) -> None:
     # In the background so the remote keeps answering; the review sends its own message when done.
     log = (ROOT / "logs" / "review_runs.log").open("a")
@@ -394,7 +402,7 @@ HANDLERS = {
     "problems": cmd_problems, "stats": cmd_stats, "topics": cmd_topics, "post": cmd_post,
     "next": cmd_next, "clearnext": cmd_clearnext, "add": cmd_add, "skip": cmd_skip,
     "pause": cmd_pause, "resume": cmd_resume, "approve": cmd_approve, "reject": cmd_reject,
-    "details": cmd_details, "undo": cmd_undo, "review": cmd_review,
+    "details": cmd_details, "undo": cmd_undo, "undocode": cmd_undocode, "review": cmd_review,
 }
 
 

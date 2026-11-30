@@ -32,7 +32,6 @@ POST_LOG = ROOT / "logs" / "x_posts.jsonl"
 METRICS_LOG = ROOT / "logs" / "x_metrics.jsonl"  # every stats read, for hashtag history
 REVIEW_LOG = ROOT / "logs" / "reviews.jsonl"  # reviews and the owner's decisions on them
 PENDING_PATH = ROOT / "data" / "review" / "pending.json"
-CODE_IDEAS = ROOT / "docs" / "code_ideas.md"
 CONFIG_PATH = ROOT / "config" / "config.yaml"
 PERSONA_PATH = ROOT / "persona" / "system_prompt.md"
 
@@ -59,7 +58,7 @@ You can only suggest these kinds of change (the "change" field is a JSON string 
 - "lengths": {"short": n, "medium": n, "long": n} — relative weights 0-10.
 - "hashtag_counts": [n, ...] — each post picks one at random; each 0-2. Example: [0, 1, 1, 2]
 - "windows": [{"start": "HH:MM", "end": "HH:MM"}, ...] — 1-3 local (New York) windows inside 08:00-23:30, each at least an hour.
-- "code_idea": a plain-language description of a code change that would help (the owner implements these separately; they are never applied automatically).
+- "code_idea": a plain-language description of one small, specific code change that would help. If approved it is implemented automatically by Claude Code and must pass the guardrail tests; it can't touch guardrails, the approval/tuning code, X API access, Telegram, or the persona file, so don't propose changes that need those.
 
 Off-limits — never suggest changing: the bot disclosure, the daily post cap or number of posts per day, blocked words or content rules, replying/mentioning/following (all banned by X's rules for this bot), trending-topic posting, or the persona's core identity and hard limits.
 
@@ -319,17 +318,16 @@ def decide_pending(numbers: list[int] | None, approve: bool) -> str:
     if not chosen:
         return "No pending suggestion with that number."
     base = _base_config()
-    done, tuned = [], False
+    done, building, tuned = [], [], False
     for s in chosen:
         if approve:
             value = tuning.validate(s["kind"], s["change"], base)  # re-checked at apply time
             if s["kind"] == "code_idea":
-                CODE_IDEAS.parent.mkdir(exist_ok=True)
-                if not CODE_IDEAS.exists():
-                    CODE_IDEAS.write_text("# Code ideas from the self-review\n\nApproved in Telegram; "
-                                          "implement in a Claude Code session, then delete the entry.\n")
-                with CODE_IDEAS.open("a") as f:
-                    f.write(f"\n## {datetime.now():%Y-%m-%d}: {s['title']}\n\n{value}\n")
+                # One tap (the owner's choice): Claude Code builds it, checks run, and it goes live
+                # in the background (src/self_code.py), reporting back in Telegram.
+                from src import self_code
+                self_code.launch(self_code.enqueue(s["title"], value))
+                building.append(s["n"])
             else:
                 if not tuned:
                     tuning.backup()
@@ -345,8 +343,8 @@ def decide_pending(numbers: list[int] | None, approve: bool) -> str:
         restart = subprocess.run(["systemctl", "--user", "restart", "hc-bot-x"], capture_output=True, text=True)
         msg += " Applied and restarted the bot." if restart.returncode == 0 else f" Applied, but restart failed: {restart.stderr.strip()}"
         msg += " /undo puts it back."
-    if any(s["kind"] == "code_idea" for s in chosen) and approve:
-        msg += " Code ideas saved to docs/code_ideas.md for a Claude Code session."
+    if building:
+        msg += f" Building code change {', '.join(map(str, building))} now; I'll message you when it's live (a few minutes)."
     return msg
 
 
