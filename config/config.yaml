@@ -81,7 +81,7 @@ platforms:
       # image exists and OPENAI_API_KEY is set). Selfies count toward daily_post_cap like any post.
       selfies:
         enabled: true
-        chance: 0.15  # ~1 post in 7. Each image costs money on the OpenAI API.
+        chance: 0.3  # ~1 post in 3. Each image costs money on the OpenAI API.
         # Text added to every image post to mark the photo as AI ("" = none). The user chose no
         # label on 2026-10-30; the alt text and the bot bio still say it's AI. See CLAUDE.md.
         label: ""
