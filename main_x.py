@@ -33,6 +33,7 @@ from src import control, decide, generate, state
 CONFIG_PATH = "config/config.yaml"
 POST_LOG = Path("logs/x_posts.jsonl")
 IMAGE_DIR = Path("data/images/posts")
+DAY_PLAN = Path("data/x_day_plan.json")  # today's remaining slots, reloaded after a restart
 DRY_RUN_POSTS = 3
 LENGTH_WEIGHTS = {"short": 3, "medium": 4, "long": 2}
 MAX_LATENESS = timedelta(minutes=30)  # skip a slot rather than post this long after it
@@ -348,13 +349,16 @@ def run_day(config: dict, tz: ZoneInfo, last_topic: str | None) -> str | None:
     posts_cfg = config["platforms"]["x"]["posts"]
     now = datetime.now(tz)
     day = now.date()
-    # Plan today; times already past (e.g. after a restart) are dropped, not made up.
-    plan = special_day(posts_cfg, day)
+    # After a restart, pick up today's saved plan; otherwise plan fresh. Either way, times already
+    # past are dropped, not made up.
+    plan = _saved_plan(day)
     if plan is None:
-        plan = [(t, None) for t in plan_day(posts_cfg, day)]
+        plan = special_day(posts_cfg, day)
+        if plan is None:
+            plan = [(t, None) for t in plan_day(posts_cfg, day)]
+        if state.daily_post_count("x") > 0:
+            plan = []  # no saved plan, but today already has a post (e.g. a manual one); leave it there
     plan = [(t, topic) for t, topic in plan if t > now]
-    if state.daily_post_count("x") > 0:
-        plan = []  # restarted on a day that already has a post (e.g. a manual one); leave it there
     _announce_plan(day, plan)
     day_end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tz)
     day_end += timedelta(seconds=random.uniform(60, 1800))
@@ -397,7 +401,21 @@ def run_day(config: dict, tz: ZoneInfo, last_topic: str | None) -> str | None:
 
 def _announce_plan(day: date, plan: list[tuple[datetime, str | None]]) -> None:
     print(f"{day:%a %b %d}: " + (", ".join(f"{t:%-I:%M %p}" + (f" ({topic})" if topic else "") for t, topic in plan) or "no posts"))
-    _log({"plan": [[t.isoformat(timespec="minutes"), topic] for t, topic in plan]})
+    slots = [[t.isoformat(timespec="minutes"), topic] for t, topic in plan]
+    _log({"plan": slots})
+    DAY_PLAN.write_text(json.dumps({"date": day.isoformat(), "plan": slots}))
+
+
+def _saved_plan(day: date) -> list[tuple[datetime, str | None]] | None:
+    """Today's plan as last announced, so a restart (config change, reboot) keeps the rest of the
+    day's slots. None if there's no saved plan for `day`. The daily cap still applies at post time."""
+    try:
+        saved = json.loads(DAY_PLAN.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    if saved.get("date") != day.isoformat():
+        return None
+    return [(datetime.fromisoformat(t), topic) for t, topic in saved["plan"]]
 
 
 def _post_with_retry(config: dict, last_topic: str | None, topic: str | None) -> str | None:
