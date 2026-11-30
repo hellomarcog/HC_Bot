@@ -24,7 +24,7 @@ import requests
 import yaml
 from dotenv import load_dotenv
 
-from src import control, dashboard, decide
+from src import control, dashboard, decide, review
 
 ROOT = Path(__file__).resolve().parent.parent
 POST_LOG = ROOT / "logs" / "x_posts.jsonl"
@@ -51,6 +51,11 @@ COMMANDS = [
     ("pause", "Pause scheduled posts"),
     ("resume", "Resume scheduled posts"),
     ("topics", "Topic and photo scene names"),
+    ("approve", "Apply self-review suggestions: /approve 1 3 or /approve all"),
+    ("reject", "Drop suggestions: /reject 2, or /reject for all"),
+    ("details", "Full change + samples for a suggestion: /details 1"),
+    ("undo", "Undo the last approved change"),
+    ("review", "Run the self-review now"),
     ("help", "All commands"),
 ]
 
@@ -338,11 +343,58 @@ def cmd_resume(chat_id: int, _args: str) -> None:
     send(chat_id, "▶️ Scheduled posts resumed.")
 
 
+def _numbers(args: str) -> list[int] | None:
+    """"1 3" -> [1, 3]; "" or "all" -> None (meaning all). Raises ValueError on anything else."""
+    args = args.replace(",", " ").strip().lower()
+    if args in ("", "all"):
+        return None
+    return [int(a) for a in args.split()]
+
+
+def _decide(chat_id: int, args: str, approve: bool) -> None:
+    try:
+        numbers = _numbers(args)
+    except ValueError:
+        send(chat_id, "Usage: <code>/approve 1 3</code>, <code>/approve all</code>, <code>/reject 2</code>")
+        return
+    if approve and numbers is None and args.strip().lower() != "all":
+        send(chat_id, "Which ones? <code>/approve 1 3</code> or <code>/approve all</code>")
+        return
+    send(chat_id, _esc(review.decide_pending(numbers, approve)))
+
+
+def cmd_approve(chat_id: int, args: str) -> None:
+    _decide(chat_id, args, approve=True)
+
+
+def cmd_reject(chat_id: int, args: str) -> None:
+    _decide(chat_id, args, approve=False)
+
+
+def cmd_details(chat_id: int, args: str) -> None:
+    try:
+        send(chat_id, review.details(int(args.strip())))
+    except ValueError:
+        send(chat_id, "Usage: <code>/details 1</code>")
+
+
+def cmd_undo(chat_id: int, _args: str) -> None:
+    send(chat_id, _esc(review.undo()))
+
+
+def cmd_review(chat_id: int, _args: str) -> None:
+    # In the background so the remote keeps answering; the review sends its own message when done.
+    log = (ROOT / "logs" / "review_runs.log").open("a")
+    subprocess.Popen([sys.executable, "-m", "src.review", "--force"], cwd=ROOT, stdout=log, stderr=log)
+    send(chat_id, "🔍 Reviewing — results in a minute or two.")
+
+
 HANDLERS = {
     "status": cmd_status, "start": cmd_help, "help": cmd_help, "today": cmd_today, "posts": cmd_posts,
     "problems": cmd_problems, "stats": cmd_stats, "topics": cmd_topics, "post": cmd_post,
     "next": cmd_next, "clearnext": cmd_clearnext, "add": cmd_add, "skip": cmd_skip,
-    "pause": cmd_pause, "resume": cmd_resume,
+    "pause": cmd_pause, "resume": cmd_resume, "approve": cmd_approve, "reject": cmd_reject,
+    "details": cmd_details, "undo": cmd_undo, "review": cmd_review,
 }
 
 

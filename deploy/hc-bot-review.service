@@ -1,0 +1,12 @@
+# Runs the self-review once (it skips itself if the last review was under 40 hours ago).
+# Run daily by hc-bot-review.timer, so reviews land every other day. Install (see CLAUDE.md "Self-review"):
+#   cp deploy/hc-bot-review.service deploy/hc-bot-review.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now hc-bot-review.timer
+[Unit]
+Description=HC_Bot self-review (suggestions to Telegram for approval)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/marcogiampaolo/Projects/HC_Bot
+ExecStart=/home/marcogiampaolo/Projects/HC_Bot/.venv/bin/python -m src.review

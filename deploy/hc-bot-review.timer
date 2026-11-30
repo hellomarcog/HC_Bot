@@ -1,0 +1,11 @@
+# Daily at 11am (or soon after boot if that was missed); the review itself keeps it to every other day.
+[Unit]
+Description=Run the HC_Bot self-review check daily
+
+[Timer]
+OnCalendar=*-*-* 11:00
+Persistent=true
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

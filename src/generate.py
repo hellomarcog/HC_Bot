@@ -6,7 +6,7 @@ from pathlib import Path
 import anthropic
 from dotenv import load_dotenv
 
-from src import usage
+from src import tuning, usage
 
 load_dotenv()
 
@@ -14,7 +14,16 @@ PERSONA_PATH = Path(__file__).resolve().parent.parent / "persona" / "system_prom
 MODEL = "claude-sonnet-5-5"
 
 _client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-_persona = PERSONA_PATH.read_text()
+_base_persona = PERSONA_PATH.read_text()
+
+
+def _persona() -> str:
+    """The persona plus the voice notes the self-review has learned (persona/lessons.md), read
+    fresh each call so an approved change applies to the next post."""
+    notes = tuning.lessons()
+    if not notes:
+        return _base_persona
+    return f"{_base_persona}\n\n## Lessons from reviewing your past posts\n\n{notes}\n"
 
 
 def generate_reply(source_description: str, post_text: str, max_chars: int | None = None) -> str | None:
@@ -66,7 +75,7 @@ def _complete(user_content: str, effort: str, max_chars: int | None) -> str | No
         # beyond the short text itself.
         max_tokens=4000,
         output_config={"effort": effort},
-        system=_persona,
+        system=_persona(),
         messages=[{"role": "user", "content": user_content}],
     )
     usage.record_claude(response.model, response.usage)  # every call costs, even dropped ones

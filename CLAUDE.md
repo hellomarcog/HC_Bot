@@ -23,7 +23,7 @@ A disclosed bot account with a distinct, opinionated personality, acting at a hu
 ## Platform scope
 
 - **Reddit**: starting with r/hardcore only. More subreddits to be added later — don't hardcode assumptions that r/hardcore is the only one; keep the subreddit list configurable.
-- **X**: current focus, **original posts only** — the bot posts its own takes on a conservative, randomized schedule (`platforms.x.posts` in config: topics, hashtags, windows, cap). It does not read X, search X, reply, mention, or follow. Following is done by hand from `docs/follow_list.md`.
+- **X**: current focus, **original posts only** — the bot posts its own takes on a conservative, randomized schedule (`platforms.x.posts` in config: topics, hashtags, windows, cap). It does not search X, read other accounts or timelines, reply, mention, or follow. Following is done by hand from `docs/follow_list.md`. The one read it does: its **own posts' stats** (likes, replies, reposts, views) by id through the official API, for the self-review — approved by the user 2026-11-29.
 - **X selfies**: some scheduled posts are AI-generated photorealistic "selfies" of the character (OpenAI Images API, `src/images.py`, config `platforms.x.posts.selfies`), edited from one reference portrait so the face stays consistent. The visible AI marker in post text (`selfies.label`) was turned off by the user's explicit decision on 2026-10-30; image alt text still says "AI-generated photo" and the profile bio still discloses the bot — keep both. Image prompts come from config scenes, never the model, and must not depict real people, logos, or band art.
 
 ## X rules (from X's Automation Rules, April 2026 — reviewed with the user 2026-10-29)
@@ -75,9 +75,19 @@ A restart keeps the rest of the day's schedule (saved in `data/x_day_plan.json`)
 
 A password-protected status page on GitHub Pages (repo `hellomarcog/hc-bot-dashboard`, public; the page is `dashboard/index.html`, the builder is `src/dashboard.py`). Every 15 minutes `deploy/hc-bot-dashboard.timer` builds a snapshot from `logs/x_posts.jsonl`, systemd, and config, **encrypts it with `DASHBOARD_PASSWORD` from `.env`** (AES-256-GCM, PBKDF2-SHA256), and force-pushes it as the dashboard repo's single commit. The page decrypts in the browser. Never put keys, `.env` contents, or anything unencrypted besides the page shell into that repo. View-only by design: no controls.
 
+### Self-review
+
+Every other day `src/review.py` (run daily by `deploy/hc-bot-review.timer`, skips itself if the last review was under 40 h ago) reads the bot's own post stats, has Claude (`claude-opus-5-5`) review recent posts against the owner's goals (human-like, less formulaic, more interesting, better hashtags), and sends up to 4 numbered suggestions with sample posts to Telegram. **Nothing changes without `/approve`.** Approved changes can only touch what `src/tuning.py` allows, and every value is validated there:
+
+- `config/tuning.yaml` — topic weights, per-topic hashtags, length mix, hashtags per post, post windows; laid over `config.yaml` by `load_config()` in `main_x.py`.
+- `persona/lessons.md` — voice notes appended to the persona by `generate.py` (can't mention bots/AI/disclosure, @, or links).
+- `code_idea` suggestions are never applied: approving one appends it to `docs/code_ideas.md` for a Claude Code session.
+
+Out of its reach by design: code, guardrails, the daily cap and posts per day, the bio/disclosure, `persona/system_prompt.md`, new topics, banned/trending hashtags. Don't widen `tuning.KINDS` or loosen `tuning.validate()` without the user's sign-off. Each approval backs up the two files first; `/undo` restores the last backup. Logs: `logs/reviews.jsonl` (reviews and decisions), `logs/x_metrics.jsonl` (stats reads).
+
 ### Telegram remote
 
-A private Telegram bot (`src/telegram_bot.py`, service `deploy/hc-bot-telegram.service`) for status, commands, and alerts. It answers only `TELEGRAM_CHAT_ID` and silently ignores everyone else. Info commands (`/status`, `/today`, `/posts`, `/problems`, `/stats`) reuse `dashboard.build_snapshot()`. Control commands (`/post`, `/next`, `/add`, `/skip`, `/pause`, `/resume`) go through `src/control.py` (`data/control.json`, file-locked); `main_x.py` checks it every 30 s. **Commands never bypass the daily cap or content checks** — every post, however triggered, goes through `post_once`. `/next` guidance is screened for blocked words and only steers generation; it's never posted verbatim. Alerts: each new posted/failed/skipped entry in `logs/x_posts.jsonl`, and changes in the `hc-bot-x` service state.
+A private Telegram bot (`src/telegram_bot.py`, service `deploy/hc-bot-telegram.service`) for status, commands, and alerts. It answers only `TELEGRAM_CHAT_ID` and silently ignores everyone else. Info commands (`/status`, `/today`, `/posts`, `/problems`, `/stats`) reuse `dashboard.build_snapshot()`. Self-review commands: `/approve`, `/reject`, `/details`, `/undo`, `/review` (see "Self-review"). Control commands (`/post`, `/next`, `/add`, `/skip`, `/pause`, `/resume`) go through `src/control.py` (`data/control.json`, file-locked); `main_x.py` checks it every 30 s. **Commands never bypass the daily cap or content checks** — every post, however triggered, goes through `post_once`. `/next` guidance is screened for blocked words and only steers generation; it's never posted verbatim. Alerts: each new posted/failed/skipped entry in `logs/x_posts.jsonl`, and changes in the `hc-bot-x` service state.
 
 ## Working conventions
 

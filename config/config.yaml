@@ -139,11 +139,22 @@ keywords:
 # real bills are in console.anthropic.com, platform.openai.com, and console.x.com. Recorded per
 # call in logs/usage.jsonl by src/usage.py. Last checked 2026-11-07.
 costs:
-  claude:  # per 1M tokens, Claude Sonnet 5.5 (thinking tokens bill as output)
-    input: 2.00
-    output: 10.00
-    cache_write: 2.50
-    cache_read: 0.20
+  claude:  # per 1M tokens, by model (thinking tokens bill as output)
+    claude-sonnet-5-5:  # posts
+      input: 2.00
+      output: 10.00
+      cache_write: 2.50
+      cache_read: 0.10
+    claude-opus-5-5:  # self-review (src/review.py)
+      input: 4.00
+      output: 20.00
+      cache_write: 5.00
+      cache_read: 0.20
+    default:  # fallback models (a refused review re-runs on Opus 5 / 4.8)
+      input: 5.00
+      output: 25.00
+      cache_write: 6.25
+      cache_read: 0.50
   openai_image:  # per 1M tokens, gpt-image-2.5-flare / -sunburst
     text_input: 5.00
     image_input: 8.00
@@ -151,6 +162,7 @@ costs:
   x:  # per request, pay-per-use (third-party figures; check console.x.com billing)
     post: 0.015
     media_upload: 0.0  # not listed anywhere; set this if your X bill shows a charge
+    read: 0.005  # per post read (own post stats for the self-review); estimate, check console.x.com
 
 guardrails:
   no_private_individuals: true

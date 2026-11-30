@@ -32,6 +32,7 @@ def record_claude(model: str, usage) -> None:
     """`usage` is an Anthropic response's .usage. Thinking tokens are included in output_tokens."""
     try:
         p = _prices().get("claude", {})
+        p = p.get(model) or p.get("default") or p  # per-model prices; old flat format still works
         tokens = {
             "input": usage.input_tokens or 0,
             "output": usage.output_tokens or 0,
@@ -65,10 +66,11 @@ def record_image(model: str, usage) -> None:
         print(f"usage: couldn't record image call: {e}")
 
 
-def record_x(action: str) -> None:
-    """action: "post" or "media_upload" (priced per request)."""
+def record_x(action: str, count: int = 1) -> None:
+    """action: "post", "media_upload" (priced per request) or "read" (priced per post returned)."""
     try:
-        _write({"service": "x", "action": action, "cost": _prices().get("x", {}).get(action, 0)})
+        price = _prices().get("x", {}).get(action, 0)
+        _write({"service": "x", "action": action, "count": count, "cost": round(price * count, 6)})
     except Exception as e:
         print(f"usage: couldn't record X call: {e}")
 

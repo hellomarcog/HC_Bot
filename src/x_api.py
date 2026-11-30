@@ -1,4 +1,4 @@
-"""Posts on X (text, images) via the official API — required even on Free tier, since the bot is
+"""Posts on X (text, images), and reads the bot's own posts' stats, via the official API — required even on Free tier, since the bot is
 disclosed and X's Automation Rules expect disclosed bots to post through the API rather than
 by driving the UI directly."""
 
@@ -66,3 +66,14 @@ def upload_image(path: str, alt_text: str | None = None) -> str:
         if not m.ok:  # alt text is nice to have; don't lose the post over it
             print(f"alt text not set: {m.status_code} {m.text}")
     return media_id
+
+
+def post_metrics(post_ids: list[str]) -> dict[str, dict]:
+    """Like/repost/reply/quote/bookmark/impression counts for the bot's own posts, by id (up to 100
+    per call). Only ever called with ids the bot posted itself (src/review.py)."""
+    if not post_ids:
+        return {}
+    resp = _client.get_tweets(ids=post_ids[:100], tweet_fields=["public_metrics"], user_auth=True)
+    found = {str(t.id): dict(t.public_metrics or {}) for t in (resp.data or [])}
+    usage.record_x("read", count=len(found))
+    return found

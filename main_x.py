@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from src import control, decide, generate, state
+from src import control, decide, generate, state, tuning
 
 CONFIG_PATH = "config/config.yaml"
 POST_LOG = Path("logs/x_posts.jsonl")
@@ -43,8 +43,9 @@ POLL_SECONDS = 30  # how often the loop checks for Telegram commands (src/contro
 
 
 def load_config() -> dict:
+    """config.yaml with the self-review's approved tuning (config/tuning.yaml) laid over it."""
     with open(CONFIG_PATH) as f:
-        return yaml.safe_load(f)
+        return tuning.apply_overlay(yaml.safe_load(f))
 
 
 def _log(entry: dict) -> None:
@@ -136,11 +137,14 @@ def make_post(
     else:
         pool = [t for t in posts_cfg["topics"] if not t.get("scheduled_only")]
         topics = [t for t in pool if t["name"] != last_topic] or pool
-    topic = random.choice(topics)
+    # Weights come from config/tuning.yaml (1 if unset); all-zero falls back to an even pick.
+    weights = [t.get("weight", 1) for t in topics]
+    topic = random.choices(topics, weights=weights)[0] if sum(weights) else random.choice(topics)
     n_tags = min(random.choice(posts_cfg["hashtag_counts"]), len(topic["hashtags"]))
     tags = random.sample(topic["hashtags"], k=n_tags)
     suffix = (" " + " ".join(tags)) if tags else ""
-    length = random.choices(list(LENGTH_WEIGHTS), weights=list(LENGTH_WEIGHTS.values()))[0]
+    length_weights = posts_cfg.get("length_weights", LENGTH_WEIGHTS)
+    length = random.choices(list(length_weights), weights=list(length_weights.values()))[0]
     budget = x_cfg["max_reply_chars"] - len(suffix)
     body = generate.generate_post("X (Twitter)", _with_hint(topic["prompt"], hint), budget, recent, length)
     if body is None:
