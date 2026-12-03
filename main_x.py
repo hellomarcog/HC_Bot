@@ -213,6 +213,33 @@ def selfies_ready(selfie_cfg: dict) -> bool:
     )
 
 
+CAPTION_LOOKBACK = 10  # earlier captions for the same scene shown to the model
+
+
+def _past_captions(scene_name: str) -> list[str]:
+    """Captions already posted for this selfie scene, oldest first, trailing hashtags stripped."""
+    if not POST_LOG.exists():
+        return []
+    captions = []
+    with POST_LOG.open() as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("posted") and e.get("topic") == f"selfie: {scene_name}" and e.get("text"):
+                captions.append(re.sub(r"(\s+#\S+)+\s*$", "", e["text"]))
+    return captions
+
+
+def _same_start(text: str, earlier: list[str]) -> str | None:
+    """The first three words, if an earlier caption starts with the same three."""
+    start = _words(text)[:3]
+    if len(start) == 3 and any(_words(old)[:3] == start for old in earlier):
+        return " ".join(start)
+    return None
+
+
 def make_selfie_post(
     config: dict, recent: list[str], scene_name: str | None = None, hint: str | None = None
 ) -> tuple[dict | None, str]:
@@ -239,10 +266,25 @@ def make_selfie_post(
         f"{scene['caption']}. This is the caption for a photo {shown}"
         f" {scene['image_prompt']}. Don't describe the photo; react to the moment."
     )
+    earlier = _past_captions(scene["name"])
+    if earlier:
+        topic += (
+            "\n\nCaptions you already posted for this same photo setup:\n"
+            + "\n".join(f"- {c}" for c in earlier[-CAPTION_LOOKBACK:])
+            + "\nTake a different angle this time. Don't reuse their openers or jokes."
+        )
     length = random.choice(["short", "medium"])  # captions stay brief
-    body, why = _draft(_with_hint(topic, hint), budget, recent, length)
-    if body is None:
-        return None, f"selfie {scene['name']}: {why}"
+    for attempt in range(2):  # one regeneration if it starts like an earlier caption
+        body, why = _draft(_with_hint(topic, hint), budget, recent, length)
+        if body is None:
+            return None, f"selfie {scene['name']}: {why}"
+        start = _same_start(body, earlier)
+        if start is None:
+            break
+        print(f"caption rejected (same start as an earlier one: {start}): {body!r}")
+        _log({"retry": f"same start as an earlier caption: {start}", "attempt": attempt + 1, "text": body})
+    else:
+        return None, f"selfie {scene['name']}: still starts like an earlier caption — {body!r}"
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"selfie {scene['name']}: {reason} — {body!r}"
