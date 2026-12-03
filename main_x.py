@@ -21,6 +21,7 @@ import difflib
 import json
 import os
 import random
+import re
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -108,6 +109,55 @@ def _rejection(text: str, recent: list[str], config: dict) -> str | None:
     return None
 
 
+BANNED_PATTERNS = [r"that's not .+?, that's", r"isn't .+?, it's"]
+BANNED_PHRASES = ["hot take", "unpopular opinion", "prove me wrong", "fight me"]
+STYLE_RETRIES = 2  # regenerations when a draft trips _stale()
+OPENER_LOOKBACK = 8  # no reusing the first word of this many recent posts
+PHRASE_LOOKBACK = 40  # no 4-word phrase shared with this many recent posts
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
+
+
+def _stale(text: str, recent: list[str]) -> str | None:
+    """Which tired-phrasing rule this draft breaks, or None. Rejected drafts get regenerated."""
+    lower = text.lower().replace("’", "'")
+    for pattern in BANNED_PATTERNS:
+        if re.search(pattern, lower):
+            return f"banned pattern: {pattern}"
+    for phrase in BANNED_PHRASES:
+        if phrase in lower:
+            return f"banned phrase: {phrase}"
+    if "—" in text:
+        return "em dash"
+    words = _words(text)
+    if words and words[0] in {(_words(old) or [""])[0] for old in recent[-OPENER_LOOKBACK:]}:
+        return f"same opener as a recent post: {words[0]}"
+    grams = {tuple(words[i : i + 4]) for i in range(len(words) - 3)}
+    for old in recent[-PHRASE_LOOKBACK:]:
+        old_words = _words(old)
+        shared = grams & {tuple(old_words[i : i + 4]) for i in range(len(old_words) - 3)}
+        if shared:
+            return f"4-word phrase from a recent post: {' '.join(min(shared))}"
+    return None
+
+
+def _draft(topic: str, budget: int, recent: list[str], length: str) -> tuple[str | None, str]:
+    """Generates a post body, regenerating (up to STYLE_RETRIES times) when _stale() flags it.
+    Returns (body, "") or (None, reason)."""
+    for attempt in range(STYLE_RETRIES + 1):
+        body = generate.generate_post("X (Twitter)", topic, budget, recent[-20:], length)
+        if body is None:
+            return None, "no usable text (refused, empty, or too long)"
+        rule = _stale(body, recent)
+        if rule is None:
+            return body, ""
+        print(f"draft rejected ({rule}): {body!r}")
+        _log({"retry": rule, "attempt": attempt + 1, "text": body})
+    return None, f"still {rule} after {STYLE_RETRIES} retries — {body!r}"
+
+
 def _with_hint(prompt: str, hint: str | None) -> str:
     """Adds the owner's guidance from Telegram (/next) to a topic prompt."""
     if not hint:
@@ -146,9 +196,9 @@ def make_post(
     length_weights = posts_cfg.get("length_weights", LENGTH_WEIGHTS)
     length = random.choices(list(length_weights), weights=list(length_weights.values()))[0]
     budget = x_cfg["max_reply_chars"] - len(suffix)
-    body = generate.generate_post("X (Twitter)", _with_hint(topic["prompt"], hint), budget, recent, length)
+    body, why = _draft(_with_hint(topic["prompt"], hint), budget, recent, length)
     if body is None:
-        return None, f"{topic['name']}: no usable text (refused, empty, or too long)"
+        return None, f"{topic['name']}: {why}"
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"{topic['name']}: {reason} — {body!r}"
@@ -190,9 +240,9 @@ def make_selfie_post(
         f" {scene['image_prompt']}. Don't describe the photo; react to the moment."
     )
     length = random.choice(["short", "medium"])  # captions stay brief
-    body = generate.generate_post("X (Twitter)", _with_hint(topic, hint), budget, recent, length)
+    body, why = _draft(_with_hint(topic, hint), budget, recent, length)
     if body is None:
-        return None, f"selfie {scene['name']}: no usable caption"
+        return None, f"selfie {scene['name']}: {why}"
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"selfie {scene['name']}: {reason} — {body!r}"
@@ -241,7 +291,7 @@ def post_once(
         print("daily post cap reached")
         _log({"posted": False, "skipped": "daily post cap reached"})
         return None
-    recent = state.recent_posts("x")
+    recent = state.recent_posts("x", PHRASE_LOOKBACK)
     hint = control.hint()
     selfie_cfg = posts_cfg.get("selfies", {})
     photo_scene = None
@@ -285,7 +335,7 @@ def dry_run(config: dict) -> None:
         plan = special_day(posts_cfg, day) or [(t, None) for t in plan_day(posts_cfg, day)]
         print(f"  {day:%a %b %d}: " + (", ".join(f"{t:%-I:%M %p}" + (f" ({topic})" if topic else "") for t, topic in plan) or "no posts"))
     print()
-    recent = list(state.recent_posts("x"))
+    recent = list(state.recent_posts("x", PHRASE_LOOKBACK))
     last_topic = None
     for _ in range(DRY_RUN_POSTS):
         text, topic_or_reason = make_post(config, recent, last_topic)
@@ -302,7 +352,7 @@ def dry_run(config: dict) -> None:
 
 def selfie_dry_run(config: dict, scene: str | None) -> None:
     """Makes one selfie post (image costs money) and saves it, but doesn't post or touch state."""
-    post, reason = make_selfie_post(config, state.recent_posts("x"), scene)
+    post, reason = make_selfie_post(config, state.recent_posts("x", PHRASE_LOOKBACK), scene)
     if post is None:
         print(f"skipped — {reason}")
         return
