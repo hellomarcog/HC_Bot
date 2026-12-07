@@ -337,15 +337,23 @@ def decide_pending(numbers: list[int] | None, approve: bool) -> str:
         done.append(s["n"])
     review["suggestions"] = [s for s in review["suggestions"] if s["n"] not in done]
     PENDING_PATH.write_text(json.dumps(review, indent=1))
-    verb = "Approved" if approve else "Rejected"
-    msg = f"{verb} {', '.join(map(str, done))}."
+    lines = [f"{'Approved' if approve else 'Rejected'} {len(done)} of {len(done) + len(review['suggestions'])}:"]
+    for s in chosen:
+        if not approve:
+            lines.append(f"❌ {s['n']}. {s['title']}")
+        elif s["n"] in building:
+            lines.append(f"🔨 {s['n']}. {s['title']} (code change: building now, I'll message you with the result)")
+        else:
+            lines.append(f"✅ {s['n']}. {s['title']} ({s['kind'].replace('_', ' ')}: saved)")
     if tuned:
         restart = subprocess.run(["systemctl", "--user", "restart", "hc-bot-x"], capture_output=True, text=True)
-        msg += " Applied and restarted the bot." if restart.returncode == 0 else f" Applied, but restart failed: {restart.stderr.strip()}"
-        msg += " /undo puts it back."
-    if building:
-        msg += f" Building code change {', '.join(map(str, building))} now; I'll message you when it's live (a few minutes)."
-    return msg
+        applied = ", ".join(str(n) for n in done if n not in building)
+        lines += ["", f"Bot restarted, so {applied} {'is' if ',' not in applied else 'are'} live. /undo reverts {applied}."
+                  if restart.returncode == 0 else
+                  f"⚠️ {applied} saved, but the bot restart failed: {restart.stderr.strip()}\n/undo reverts {applied}."]
+    if review["suggestions"]:
+        lines += ["", "Still waiting: " + ", ".join(str(s["n"]) for s in review["suggestions"])]
+    return "\n".join(lines)
 
 
 def undo() -> str:

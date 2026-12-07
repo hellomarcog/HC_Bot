@@ -1,0 +1,29 @@
+# Written by the self-review (src/review.py) after owner approval in Telegram.
+# Laid over config.yaml by tuning.apply_overlay(); /undo in Telegram restores the last version.
+topic_weights:
+  hardcore: 1.5
+  deathcore: 0.6
+  debate: 0.8
+  hummus: 1.0
+  golden girls: 1.1
+hashtags:
+  hummus:
+  - '#hummus'
+  - '#homemade'
+  - '#mezze'
+  debate:
+  - '#hxc'
+  - '#hardcorepunk'
+  - '#punk'
+  hardcore:
+  - '#hxc'
+  - '#hardcorepunk'
+  - '#punk'
+  - '#NYHC'
+windows:
+- start: 08:30
+  end: '10:00'
+- start: '12:00'
+  end: '13:30'
+- start: '18:30'
+  end: '21:30'
