@@ -158,6 +158,42 @@ def _draft(topic: str, budget: int, recent: list[str], length: str) -> tuple[str
     return None, f"still {rule} after {STYLE_RETRIES} retries — {body!r}"
 
 
+TOPIC_LOOKBACK = 15  # earlier posts on the same topic shown to the model
+NAME_LOOKBACK = timedelta(days=30)  # no reusing a capitalized name from same-topic posts this recent
+
+
+def _past_posts(topic: str, since: datetime | None = None) -> list[str]:
+    """Posts already made under this log topic (e.g. "hummus" or "selfie: hummus aisle"), oldest
+    first, trailing hashtags stripped. `since` keeps only posts logged after that time."""
+    if not POST_LOG.exists():
+        return []
+    posts = []
+    with POST_LOG.open() as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not (e.get("posted") and e.get("topic") == topic and e.get("text")):
+                continue
+            if since and datetime.fromisoformat(e["time"]) < since:
+                continue
+            posts.append(re.sub(r"(\s+#\S+)+\s*$", "", e["text"]))
+    return posts
+
+
+def _reused_name(text: str, earlier: list[str], topic_prompt: str) -> str | None:
+    """A capitalized multi-word name (band, album, episode) in this draft that an earlier post also
+    has, or None. Names from the topic's own prompt (e.g. "Golden Girls") don't count."""
+    for name in re.findall(r"[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+)+", text):
+        name = re.sub(r"^The\s+", "", name)  # "The Golden Girls" counts as "Golden Girls"
+        if " " not in name or name.lower() in topic_prompt.lower():
+            continue
+        if any(name.lower() in old.lower() for old in earlier):
+            return name
+    return None
+
+
 def _with_hint(prompt: str, hint: str | None) -> str:
     """Adds the owner's guidance from Telegram (/next) to a topic prompt."""
     if not hint:
@@ -196,9 +232,26 @@ def make_post(
     length_weights = posts_cfg.get("length_weights", LENGTH_WEIGHTS)
     length = random.choices(list(length_weights), weights=list(length_weights.values()))[0]
     budget = x_cfg["max_reply_chars"] - len(suffix)
-    body, why = _draft(_with_hint(topic["prompt"], hint), budget, recent, length)
-    if body is None:
-        return None, f"{topic['name']}: {why}"
+    prompt = topic["prompt"]
+    earlier = _past_posts(topic["name"])
+    if earlier:
+        prompt += (
+            "\n\nYour last posts on this same topic:\n"
+            + "\n".join(f"- {p}" for p in earlier[-TOPIC_LOOKBACK:])
+            + "\nDon't reuse any band, record, episode, character bit, or joke from these."
+        )
+    month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
+    for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
+        body, why = _draft(_with_hint(prompt, hint), budget, recent, length)
+        if body is None:
+            return None, f"{topic['name']}: {why}"
+        name = _reused_name(body, month, topic["prompt"])
+        if name is None:
+            break
+        print(f"draft rejected (name from a recent {topic['name']} post: {name}): {body!r}")
+        _log({"retry": f"name from a recent same-topic post: {name}", "attempt": attempt + 1, "text": body})
+    else:
+        return None, f"{topic['name']}: still names {name!r} from a recent post — {body!r}"
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"{topic['name']}: {reason} — {body!r}"
@@ -218,18 +271,7 @@ CAPTION_LOOKBACK = 10  # earlier captions for the same scene shown to the model
 
 def _past_captions(scene_name: str) -> list[str]:
     """Captions already posted for this selfie scene, oldest first, trailing hashtags stripped."""
-    if not POST_LOG.exists():
-        return []
-    captions = []
-    with POST_LOG.open() as f:
-        for line in f:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if e.get("posted") and e.get("topic") == f"selfie: {scene_name}" and e.get("text"):
-                captions.append(re.sub(r"(\s+#\S+)+\s*$", "", e["text"]))
-    return captions
+    return _past_posts(f"selfie: {scene_name}")
 
 
 def _same_start(text: str, earlier: list[str]) -> str | None:
