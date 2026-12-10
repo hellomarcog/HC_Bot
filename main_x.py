@@ -134,25 +134,56 @@ def _stale(text: str, recent: list[str]) -> str | None:
     words = _words(text)
     if words and words[0] in {(_words(old) or [""])[0] for old in recent[-OPENER_LOOKBACK:]}:
         return f"same opener as a recent post: {words[0]}"
-    grams = {tuple(words[i : i + 4]) for i in range(len(words) - 3)}
-    for old in recent[-PHRASE_LOOKBACK:]:
-        old_words = _words(old)
-        shared = grams & {tuple(old_words[i : i + 4]) for i in range(len(old_words) - 3)}
-        if shared:
-            return f"4-word phrase from a recent post: {' '.join(min(shared))}"
+    phrase = _copied(text, recent[-PHRASE_LOOKBACK:])
+    if phrase:
+        return f"4-word phrase from a recent post: {phrase}"
     return None
 
 
-def _draft(topic: str, budget: int, recent: list[str], length: str) -> tuple[str | None, str]:
-    """Generates a post body, regenerating (up to STYLE_RETRIES times) when _stale() flags it.
+def _grams(text: str) -> set[tuple[str, ...]]:
+    """Every 4-word sequence in the text, lowercased, hashtags and punctuation ignored."""
+    words = _words(re.sub(r"#\S+", " ", text))
+    return {tuple(words[i : i + 4]) for i in range(len(words) - 3)}
+
+
+def _copied(text: str, earlier: list[str]) -> str | None:
+    """A 4-word phrase this draft shares with any of `earlier`, or None."""
+    grams = _grams(text)
+    for old in earlier:
+        shared = grams & _grams(old)
+        if shared:
+            return " ".join(min(shared))
+    return None
+
+
+SAME_TOPIC_OPENERS = 10  # no starting with the same two words as this many same-topic posts
+
+
+def _draft(
+    topic: str, budget: int, recent: list[str], length: str, same_topic: list[str] = []
+) -> tuple[str | None, str]:
+    """Generates a post body, regenerating (up to STYLE_RETRIES times) when _stale() flags it, it
+    copies a 4-word phrase from any past post, or it starts with the same two words as one of the
+    last SAME_TOPIC_OPENERS `same_topic` posts. Copied phrases are fed back as "do not reuse".
     Returns (body, "") or (None, reason)."""
+    history = _past_posts(None) + list(recent)
+    avoid = []
     for attempt in range(STYLE_RETRIES + 1):
-        body = generate.generate_post("X (Twitter)", topic, budget, recent[-20:], length)
+        prompt = topic + "".join(f"\n\ndo not reuse: {p}" for p in avoid)
+        body = generate.generate_post("X (Twitter)", prompt, budget, recent[-20:], length)
         if body is None:
             return None, "no usable text (refused, empty, or too long)"
+        phrase = _copied(body, history)
+        start = _same_start(body, same_topic[-SAME_TOPIC_OPENERS:], 2)
         rule = _stale(body, recent)
+        if rule is None and phrase:
+            rule = f"4-word phrase from a past post: {phrase}"
+        if rule is None and start:
+            rule = f"same first two words as a recent same-topic post: {start}"
         if rule is None:
             return body, ""
+        if phrase:
+            avoid.append(phrase)
         print(f"draft rejected ({rule}): {body!r}")
         _log({"retry": rule, "attempt": attempt + 1, "text": body})
     return None, f"still {rule} after {STYLE_RETRIES} retries — {body!r}"
@@ -162,9 +193,9 @@ TOPIC_LOOKBACK = 15  # earlier posts on the same topic shown to the model
 NAME_LOOKBACK = timedelta(days=30)  # no reusing a capitalized name from same-topic posts this recent
 
 
-def _past_posts(topic: str, since: datetime | None = None) -> list[str]:
-    """Posts already made under this log topic (e.g. "hummus" or "selfie: hummus aisle"), oldest
-    first, trailing hashtags stripped. `since` keeps only posts logged after that time."""
+def _past_posts(topic: str | None, since: datetime | None = None) -> list[str]:
+    """Posts already made under this log topic (e.g. "hummus" or "selfie: hummus aisle"; None = every
+    topic), oldest first, trailing hashtags stripped. `since` keeps only posts logged after that time."""
     if not POST_LOG.exists():
         return []
     posts = []
@@ -174,7 +205,7 @@ def _past_posts(topic: str, since: datetime | None = None) -> list[str]:
                 e = json.loads(line)
             except ValueError:
                 continue
-            if not (e.get("posted") and e.get("topic") == topic and e.get("text")):
+            if not (e.get("posted") and topic in (None, e.get("topic")) and e.get("text")):
                 continue
             if since and datetime.fromisoformat(e["time"]) < since:
                 continue
@@ -242,7 +273,7 @@ def make_post(
         )
     month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
     for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
-        body, why = _draft(_with_hint(prompt, hint), budget, recent, length)
+        body, why = _draft(_with_hint(prompt, hint), budget, recent, length, earlier)
         if body is None:
             return None, f"{topic['name']}: {why}"
         name = _reused_name(body, month, topic["prompt"])
@@ -274,10 +305,10 @@ def _past_captions(scene_name: str) -> list[str]:
     return _past_posts(f"selfie: {scene_name}")
 
 
-def _same_start(text: str, earlier: list[str]) -> str | None:
-    """The first three words, if an earlier caption starts with the same three."""
-    start = _words(text)[:3]
-    if len(start) == 3 and any(_words(old)[:3] == start for old in earlier):
+def _same_start(text: str, earlier: list[str], n: int = 3) -> str | None:
+    """The first n words, if an earlier post starts with the same n."""
+    start = _words(text)[:n]
+    if len(start) == n and any(_words(old)[:n] == start for old in earlier):
         return " ".join(start)
     return None
 
@@ -317,7 +348,7 @@ def make_selfie_post(
         )
     length = random.choice(["short", "medium"])  # captions stay brief
     for attempt in range(2):  # one regeneration if it starts like an earlier caption
-        body, why = _draft(_with_hint(topic, hint), budget, recent, length)
+        body, why = _draft(_with_hint(topic, hint), budget, recent, length, earlier)
         if body is None:
             return None, f"selfie {scene['name']}: {why}"
         start = _same_start(body, earlier)
