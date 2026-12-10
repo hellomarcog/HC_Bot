@@ -42,6 +42,20 @@ def _hhmm(s: str) -> int:
     return int(h) * 60 + int(m)
 
 
+def _unquote(change) -> str:
+    """The reviewer sends text changes as JSON strings, sometimes still encoded ('"- a\\n- b"').
+    Decode that one layer so the file gets real lines, not one quoted line with literal \\n."""
+    text = str(change).strip()
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(decoded, str):
+            return decoded.strip()
+    return text
+
+
 def validate(kind: str, change, config: dict):
     """Returns the cleaned value for `kind`, or raises ValueError saying why it's not allowed.
     `config` is the base config.yaml (topic names, blocked words)."""
@@ -49,7 +63,7 @@ def validate(kind: str, change, config: dict):
     blocked = config["guardrails"].get("blocked_words", [])
     topics = [t["name"] for t in posts_cfg["topics"] if not t.get("scheduled_only")]
     if kind == "lessons":
-        text = str(change).strip()
+        text = _unquote(change)
         if not text or len(text) > MAX_LESSONS_CHARS:
             raise ValueError(f"lessons must be 1-{MAX_LESSONS_CHARS} characters")
         if m := LESSONS_FORBIDDEN.search(text):
@@ -116,7 +130,7 @@ def validate(kind: str, change, config: dict):
             raise ValueError("1-3 windows")
         return out
     if kind == "code_idea":
-        text = str(change).strip()
+        text = _unquote(change)
         if not text:
             raise ValueError("empty code idea")
         return text[:1500]

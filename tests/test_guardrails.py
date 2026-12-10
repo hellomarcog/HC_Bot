@@ -131,6 +131,16 @@ class TuningLimits(unittest.TestCase):
             with self.assertRaises(ValueError, msg=(kind, change)):
                 tuning.validate(kind, change, BASE)
 
+    def test_quoted_text_changes_are_decoded(self):
+        # The reviewer sometimes sends lessons/code ideas as an encoded JSON string.
+        quoted = '"- Line one.\\n- Line two."'
+        self.assertEqual(tuning.validate("lessons", quoted, BASE), "- Line one.\n- Line two.")
+        self.assertEqual(tuning.validate("code_idea", quoted, BASE), "- Line one.\n- Line two.")
+        self.assertEqual(tuning.validate("lessons", "- plain", BASE), "- plain")
+        # Decoding happens before the content checks, so quoting can't sneak anything past them.
+        with self.assertRaises(ValueError):
+            tuning.validate("lessons", '"- tag @someone\\n- ok"', BASE)
+
     def test_kinds_unchanged(self):
         self.assertEqual(tuning.KINDS, ["lessons", "topic_weights", "hashtags", "lengths",
                                         "hashtag_counts", "windows", "code_idea"])
