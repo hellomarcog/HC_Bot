@@ -85,7 +85,7 @@ Every other day `src/review.py` (run daily by `deploy/hc-bot-review.timer`, skip
 
 The guardrail tests (`.venv/bin/python -m unittest discover -s tests`) are the safety net for self-written code: keep them passing, and when you add a guardrail, add a test for it. Don't shrink `PROTECTED` or loosen `check()` in `src/self_code.py` without the user's sign-off.
 
-Out of the tuning's reach by design: code (except via the checked code path above), guardrails, the daily cap and posts per day, the bio/disclosure, `persona/system_prompt.md`, new topics, banned/trending hashtags. Don't widen `tuning.KINDS` or loosen `tuning.validate()` without the user's sign-off. Each approval backs up the two files first; `/undo` restores the last backup. Logs: `logs/reviews.jsonl` (reviews and decisions), `logs/x_metrics.jsonl` (stats reads).
+Out of the tuning's reach by design: code (except via the checked code path above), guardrails, the daily cap and posts per day, the bio/disclosure, `persona/system_prompt.md`, new topics, banned/trending hashtags. Don't widen `tuning.KINDS` or loosen `tuning.validate()` without the user's sign-off. Each approval backs up the two files first; `/undo` restores the last backup. Approved tuning (and each `/undo`) is committed and pushed right away as "Self-review tuning: …" (only those two files), and the decision log entry records the exact value applied, so git history holds every approved change; `/undocode` only reverts "Self-review change:" commits. A code build whose main moved only by tuning commits rebases over them instead of failing. Logs: `logs/reviews.jsonl` (reviews and decisions), `logs/x_metrics.jsonl` (stats reads).
 
 ### Telegram remote
 

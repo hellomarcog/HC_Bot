@@ -13,6 +13,7 @@ hand-edited file can't sneak anything past either).
 import json
 import re
 import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -202,6 +203,28 @@ def backup() -> Path:
             shutil.copy(path, folder / path.name)
     (folder / "existed.json").write_text(json.dumps([p.name for p in (TUNING_PATH, LESSONS_PATH) if p.exists()]))
     return folder
+
+
+COMMIT_PREFIX = "Self-review tuning:"  # not "Self-review change:", so /undocode never reverts these
+
+
+def commit(subject: str, body: str = "") -> str:
+    """Commits the two tuning files (only them, whatever else is uncommitted) and pushes, so git
+    history holds every approved change with its exact diff. Returns "pushed", "committed"
+    (push failed), "unchanged", or "failed: ..."."""
+    paths = [str(TUNING_PATH.relative_to(ROOT)), str(LESSONS_PATH.relative_to(ROOT))]
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+
+    git("add", "-A", "--", *paths)
+    if git("diff", "--cached", "--quiet", "--", *paths).returncode == 0:
+        return "unchanged"
+    message = f"{COMMIT_PREFIX} {subject}" + (f"\n\n{body}" if body else "")
+    r = git("commit", "-q", "-m", message, "--", *paths)
+    if r.returncode:
+        return f"failed: {(r.stderr or r.stdout).strip()[:200]}"
+    return "pushed" if git("push", "-q").returncode == 0 else "committed"
 
 
 def undo() -> str | None:

@@ -50,7 +50,7 @@ PROTECTED = {
     "src/tuning.py", "src/review.py", "src/self_code.py", "src/decide.py", "src/state.py",
     "src/x_api.py", "src/telegram_bot.py", "src/dashboard.py", "src/images.py", "src/control.py",
     "src/act.py", "src/browser.py", "src/x_read.py", "main.py", "dashboard/index.html",
-    "tests/test_guardrails.py",
+    "tests/test_guardrails.py", "tests/test_tuning_record.py",
 }
 PROTECTED_DIRS = ("deploy/", ".github/", "persona/")
 ALLOWED_NEW = ("src/", "tests/", "docs/")
@@ -270,8 +270,15 @@ def _run(idea_id: str, title: str, idea: str, dry_run: bool = False) -> None:
         if r.returncode:
             return _fail(idea_id, title, f"commit failed: {r.stderr.strip()}", wt, branch, summary)
         stat = _git("diff", "--shortstat", "HEAD~1", "HEAD", cwd=wt).stdout.strip()
-        # Fast-forward only: if main moved while this ran, stop rather than merge blind.
+        # Fast-forward only: if main moved while this ran, stop rather than merge blind. The one
+        # exception: if main moved only by approved tuning commits (config/tuning.yaml,
+        # persona/lessons.md, files this change can't touch), replay this commit on top of them.
         r = _git("merge", "--ff-only", "-q", branch)
+        if r.returncode and _only_tuning_moved(branch):
+            if _git("rebase", "-q", "main", cwd=wt).returncode == 0:
+                r = _git("merge", "--ff-only", "-q", branch)
+            else:
+                _git("rebase", "--abort", cwd=wt)
         if r.returncode:
             return _fail(idea_id, title, f"main changed while building; not merged: {r.stderr.strip()}", wt, branch, summary)
     finally:
@@ -301,6 +308,18 @@ def _fail(idea_id: str, title: str, reason: str, wt: Path | None, branch: str, s
     _git("branch", "-q", "-D", branch)
     _log({"id": idea_id, "step": "failed", "reason": reason, "summary": summary[-1000:]})
     _tell(f"❌ Didn't ship <b>{_esc(title)}</b>: {_esc(reason[:600])}\nThe live bot is unchanged.")
+
+
+TUNING_FILES = {"config/tuning.yaml", "persona/lessons.md"}
+
+
+def _only_tuning_moved(branch: str) -> bool:
+    """True if every commit on main since this branch split off touches only the tuning files."""
+    base = _git("merge-base", "main", branch).stdout.strip()
+    if not base:
+        return False
+    moved = set(_git("diff", "--name-only", base, "main").stdout.split())
+    return bool(moved) and moved <= TUNING_FILES
 
 
 def undo_last() -> str:

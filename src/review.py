@@ -318,23 +318,37 @@ def decide_pending(numbers: list[int] | None, approve: bool) -> str:
     if not chosen:
         return "No pending suggestion with that number."
     base = _base_config()
-    done, building, tuned = [], [], False
+    done, building, tuned, code_ideas = [], [], [], []
     for s in chosen:
+        entry = {"decision": "approved" if approve else "rejected", "kind": s["kind"], "title": s["title"]}
         if approve:
             value = tuning.validate(s["kind"], s["change"], base)  # re-checked at apply time
+            entry["value"] = value  # exactly what was applied
             if s["kind"] == "code_idea":
-                # One tap (the owner's choice): Claude Code builds it, checks run, and it goes live
-                # in the background (src/self_code.py), reporting back in Telegram.
-                from src import self_code
-                self_code.launch(self_code.enqueue(s["title"], value))
+                code_ideas.append((s["title"], value))  # launched after the tuning commit below
                 building.append(s["n"])
             else:
                 if not tuned:
                     tuning.backup()
                 tuning.write(s["kind"], value)
-                tuned = True
-        _append(REVIEW_LOG, {"decision": "approved" if approve else "rejected", "kind": s["kind"], "title": s["title"]})
+                tuned.append(s)
+        _append(REVIEW_LOG, entry)
         done.append(s["n"])
+    git_result = None
+    if tuned:
+        # Every approved tuning change goes into git history, with its review date and titles.
+        reviewed = _last_review()  # the pending review is always the newest one logged
+        when = reviewed.strftime("%Y-%m-%d %H:%M") if reviewed else "latest"
+        subject = tuned[0]["title"] if len(tuned) == 1 else f"{len(tuned)} changes from the {when[:10]} review"
+        body = "\n".join(f"- [{s['kind']}] {s['title']}" for s in tuned)
+        body += f"\n\nApproved in Telegram from the review of {when}."
+        git_result = tuning.commit(subject, body)
+    for title, value in code_ideas:
+        # One tap (the owner's choice): Claude Code builds it, checks run, and it goes live in the
+        # background (src/self_code.py), reporting back in Telegram. Launched after the tuning
+        # commit so its worktree starts from the newest main.
+        from src import self_code
+        self_code.launch(self_code.enqueue(title, value))
     review["suggestions"] = [s for s in review["suggestions"] if s["n"] not in done]
     PENDING_PATH.write_text(json.dumps(review, indent=1))
     lines = [f"{'Approved' if approve else 'Rejected'} {len(done)} of {len(done) + len(review['suggestions'])}:"]
@@ -351,6 +365,9 @@ def decide_pending(numbers: list[int] | None, approve: bool) -> str:
         lines += ["", f"Bot restarted, so {applied} {'is' if ',' not in applied else 'are'} live. /undo reverts {applied}."
                   if restart.returncode == 0 else
                   f"⚠️ {applied} saved, but the bot restart failed: {restart.stderr.strip()}\n/undo reverts {applied}."]
+        if git_result not in ("pushed", "unchanged"):
+            lines.append("⚠️ Saved, but " + ("couldn't push the record to GitHub (committed locally)."
+                                            if git_result == "committed" else f"git record {git_result}"))
     if review["suggestions"]:
         lines += ["", "Still waiting: " + ", ".join(str(s["n"]) for s in review["suggestions"])]
     return "\n".join(lines)
@@ -361,6 +378,7 @@ def undo() -> str:
     if not name:
         return "Nothing to undo."
     _append(REVIEW_LOG, {"decision": "undone", "kind": "backup", "title": name})
+    tuning.commit(f"undo (restored the backup from {name})")
     subprocess.run(["systemctl", "--user", "restart", "hc-bot-x"], capture_output=True)
     return f"Undid the last approved change (from {name}) and restarted the bot."
 
