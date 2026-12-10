@@ -101,6 +101,29 @@ class PostShape(unittest.TestCase):
                 self.assertIsNotNone(post, reason)
                 self.assertTrue(post["alt"].startswith("AI-generated photo"), post["alt"])
 
+    def test_photos_are_one_handed_phone_shots(self):
+        # He took the photo, so one hand holds the phone: never two hands busy (owner, 2026-12-09).
+        from src import images
+        cfg = {**BASE["platforms"]["x"]["posts"]["selfies"]}
+        sent = []
+        fake = mock.MagicMock()
+        fake.images.generate.side_effect = lambda **kw: sent.append(kw["prompt"])
+        fake.images.edit.side_effect = lambda **kw: sent.append(kw["prompt"])
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(images, "_openai", return_value=fake), \
+             mock.patch.object(images, "_save", return_value=None):
+            ref = Path(tmp) / "ref.jpg"
+            ref.write_bytes(b"x")
+            cfg["reference_image"] = str(ref)
+            for scene in cfg["scenes"]:
+                images.make_selfie(cfg, scene["image_prompt"], Path(tmp) / "out.jpg", pov=scene.get("pov", False))
+        self.assertEqual(len(sent), len(cfg["scenes"]))
+        for prompt in sent:
+            self.assertIn("iPhone", prompt)
+            self.assertTrue(images.SELFIE_HANDS in prompt or images.POV_HANDS in prompt, prompt)
+            for two_hands in ("both hands", "his own hands", "arms crossed", "his hands"):
+                self.assertNotIn(two_hands, prompt.split(" He is holding")[0].split(" His other hand")[0])
+
     def test_scheduled_only_topics_never_random(self):
         config = _config()
         with mock.patch.object(main_x.generate, "generate_post", return_value="Coffee going cold."):
