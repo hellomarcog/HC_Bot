@@ -57,7 +57,8 @@ def generate_post(
     size = LENGTHS.get(length, f"{max_chars - 50} characters or fewer")
     content = (
         f"Write an original post for your account on {source_description}. Topic: {topic}\n\n"
-        f"Your recent posts — don't repeat their takes, jokes, bands, or phrasing:\n{recent}\n\n"
+        f"Your recent posts — don't repeat their takes, jokes, bands, or phrasing. Older ones may"
+        f" sound tamer than you do now: write in the voice described above, not theirs:\n{recent}\n\n"
         f"Rules for this post: {size}, one paragraph, no line"
         " breaks. Write it the way a real person posts, not a polished caption. No hashtags,"
         " no @mentions, no links — hashtags get added separately. Only"

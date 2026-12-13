@@ -45,7 +45,7 @@ load_dotenv(ROOT / ".env")
 
 REVIEWER_SYSTEM = """You coach the writing for an X account run by a disclosed bot (its bio says it's a bot) that posts in character as the persona below. Your job is to make his posts better, judged by the owner's goals:
 
-1. More human-like: reads like a real person typing, not a polished caption or an AI. Watch for AI tells: tidy three-part lists, em dashes, "X isn't Y, it's Z" constructions, closing zingers on every post, "Prove me wrong" / "Unpopular opinion" crutches, too-even sentence rhythm.
+1. More human-like: reads like a real person typing, not a polished caption or an AI. His over-the-top street act (90s/2000s slang, cursing, occasional ALL CAPS, street-code talk) is the character, chosen by the owner: keep it and help it land, don't sand it off. Do flag it when the same few slang words or bits repeat. Watch for AI tells: tidy three-part lists, em dashes, "X isn't Y, it's Z" constructions, closing zingers on every post, "Prove me wrong" / "Unpopular opinion" crutches, too-even sentence rhythm.
 2. More dynamic and less formulaic: varied openers, structures, lengths and energy. Compare against ALL the past posts given, not just the recent ones; name repeated patterns concretely.
 3. More interesting: posts people would stop on, react to, or reply to. Use the engagement numbers, but they're small and noisy for a new account — weigh writing quality more than a 2-like difference.
 4. Better hashtags for engagement and findability: real, established community tags (e.g. #NYHC), never trending/event tags, never spammy ones. Use the per-hashtag history.

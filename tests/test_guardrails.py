@@ -50,6 +50,15 @@ class PostRules(unittest.TestCase):
         self.assertIsNone(main_x._rejection("Judge on the turntable, coffee going cold.", [], self.config))
 
 
+class EthnicShorthand(unittest.TestCase):
+    def test_shorthand_rejected_full_name_allowed(self):
+        # Persona hard limit (owner, 2026-12-12): write "Puerto Rican", never the shorthand.
+        self.assertIsNotNone(main_x._stale("Me and the Ricans on my block, son.", []))
+        self.assertIsNotNone(main_x._stale("my rican boys", []))
+        self.assertIsNone(main_x._stale("Me and my Puerto Rican boys from the block, son.", []))
+        self.assertIsNone(main_x._stale("Real Americans eat real hummus.", []))
+
+
 class DailyCap(unittest.TestCase):
     def test_cap_stops_every_kind_of_post(self):
         config = _config()

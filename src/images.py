@@ -21,7 +21,7 @@ load_dotenv()
 STYLE_RULES = (
     " Shot on an iPhone, natural and a little imperfect, not a polished ad: real phone-camera look,"
     " slight noise, ordinary lighting, not cinematic. No readable text, logos, brand names, or band"
-    " names anywhere in the image. Nobody else's face in frame."
+    " names anywhere in the image, except the word LOYALTY in his neck tattoo. Nobody else's face in frame."
 )
 # He took every photo himself, so one hand is always on the phone (owner's rule, 2026-12-09).
 SELFIE_HANDS = (
