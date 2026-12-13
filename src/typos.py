@@ -32,11 +32,19 @@ def _mangle(word: str, rng: random.Random) -> str:
 
 def add(text: str, cfg: dict | None, max_len: int, rng: random.Random | None = None) -> str:
     """`text` with up to cfg["max"] typos, with probability cfg["chance"]; never longer than
-    max_len. cfg None or empty = unchanged."""
-    if not cfg or not cfg.get("chance"):
+    max_len. Then, with probability cfg["all_caps"], the whole thing in caps (he's yelling).
+    cfg None or empty = unchanged."""
+    if not cfg:
         return text
     rng = rng or random.Random()
-    if rng.random() >= cfg["chance"]:
+    text = _typos(text, cfg, max_len, rng)
+    if rng.random() < cfg.get("all_caps", 0):
+        text = text.upper()
+    return text
+
+
+def _typos(text: str, cfg: dict, max_len: int, rng: random.Random) -> str:
+    if not cfg.get("chance") or rng.random() >= cfg["chance"]:
         return text
     spots = [m for m in _WORD.finditer(text) if m.group(0) not in NAMES and not text[m.start():].startswith(("http", "www"))]
     rng.shuffle(spots)

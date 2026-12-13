@@ -110,7 +110,8 @@ def _rejection(text: str, recent: list[str], config: dict) -> str | None:
 
 
 BANNED_PATTERNS = [r"that's not .+?, that's", r"isn't .+?, it's",
-                   r"(?<!puerto )\bricans?\b"]  # ethnic shorthand: the persona writes "Puerto Rican"
+                   r"(?<!puerto )\bricans?\b",  # ethnic shorthand: the persona writes "Puerto Rican"
+                   r"</?[a-z_]+[^>]*>"]  # leaked markup like </parameter>, never part of a real post
 BANNED_PHRASES = ["hot take", "unpopular opinion", "prove me wrong", "fight me"]
 STYLE_RETRIES = 2  # regenerations when a draft trips _stale()
 OPENER_LOOKBACK = 8  # no reusing the first word of this many recent posts

@@ -35,6 +35,12 @@ class Typos(unittest.TestCase):
             self.assertIn("dorothy", out)
             self.assertIn("stan", out)
 
+    def test_all_caps_sometimes(self):
+        cfg = {"chance": 0, "all_caps": 0.5}
+        outs = [typos.add("real ones knows", cfg, 280, random.Random(seed)) for seed in range(200)]
+        self.assertTrue(40 < outs.count("REAL ONES KNOWS") < 160)
+        self.assertEqual(set(outs), {"REAL ONES KNOWS", "real ones knows"})
+
     def test_off_when_unset(self):
         self.assertEqual(typos.add("never married never will", None, 280), "never married never will")
         self.assertEqual(typos.add("never married never will", {"chance": 0}, 280), "never married never will")

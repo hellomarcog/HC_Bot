@@ -58,6 +58,10 @@ class EthnicShorthand(unittest.TestCase):
         self.assertIsNone(main_x._stale("Me and my Puerto Rican boys from the block, son.", []))
         self.assertIsNone(main_x._stale("Real Americans eat real hummus.", []))
 
+    def test_leaked_markup_rejected(self):
+        self.assertIsNotNone(main_x._stale("we KNEW every word to our demos</parameter> son", []))
+        self.assertIsNone(main_x._stale("deathcore < real hardcore, facts", []))
+
 
 class DailyCap(unittest.TestCase):
     def test_cap_stops_every_kind_of_post(self):
