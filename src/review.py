@@ -25,7 +25,7 @@ import anthropic
 import yaml
 from dotenv import load_dotenv
 
-from src import tuning, usage
+from src import favorites, tuning, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 POST_LOG = ROOT / "logs" / "x_posts.jsonl"
@@ -188,6 +188,9 @@ def build_prompt(posts: list[dict], metrics: dict[str, dict], since: datetime, c
         "## Hashtag history (all posts with stats)\n" + ("\n".join(hashtag_stats(posts, metrics)) or "(no stats yet)"),
         "## Current tunable settings\n" + json.dumps(tuning.current(config), indent=1),
         "## The owner's recent decisions on past suggestions\n" + ("\n".join(_decisions()) or "(none yet)"),
+        "## Posts the owner marked in Telegram (/good = loved, /bad = didn't like); the strongest signal"
+        " of what they want, stronger than the engagement numbers\n"
+        + ("\n".join(f"- {m['verdict']}: {m['text']}" for m in favorites.marks()[-30:]) or "(none yet)"),
         "Review these and give your suggestions.",
     ]
     return "\n\n".join(parts)

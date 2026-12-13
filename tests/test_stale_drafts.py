@@ -13,6 +13,8 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
 import main_x  # noqa: E402
 
 
+@mock.patch.object(main_x.generate, "fact_check", new=lambda *_a: None)
+@mock.patch.object(main_x.generate, "pick_best", new=lambda *_a: 0)
 class StaleDrafts(unittest.TestCase):
     def test_banned_patterns(self):
         self.assertIsNotNone(main_x._stale("That's not a breakdown, that's a nap.", []))
@@ -39,7 +41,7 @@ class StaleDrafts(unittest.TestCase):
 
     def test_retries_then_gives_up(self):
         drafts = iter(["Hot take one.", "Fight me two.", "Clean draft three."])
-        with mock.patch.object(main_x.generate, "generate_post", side_effect=lambda *_a: next(drafts)), \
+        with mock.patch.object(main_x.generate, "generate_post", side_effect=lambda *_a: next(drafts, None)), \
              mock.patch.object(main_x, "_log") as log:
             self.assertEqual(main_x._draft("topic", 200, [], "short"), ("Clean draft three.", ""))
             self.assertEqual(log.call_count, 2)

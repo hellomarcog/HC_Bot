@@ -20,18 +20,6 @@ DRAFT = "Judge on the turntable, coffee going cold."
 
 
 class GeneratorSide(unittest.TestCase):
-    def _post(self, rewrite, accept):
-        with mock.patch.object(generate, "_complete", return_value=DRAFT), \
-             mock.patch.object(generate, "fact_check", return_value=rewrite):
-            return generate.generate_post("X (Twitter)", "topic", 200, [], "short", accept)
-
-    def test_rewrite_used_when_accepted(self):
-        self.assertEqual(self._post("Judge on the turntable.", lambda _t: True), "Judge on the turntable.")
-
-    def test_draft_kept_when_rejected_or_failed(self):
-        self.assertEqual(self._post("Judge on the turntable.", lambda _t: False), DRAFT)
-        self.assertEqual(self._post(None, lambda _t: True), DRAFT)
-
     def test_fact_check_parses_rewrite_and_length(self):
         reply = "Claims:\n- Judge exists\nREWRITE: Judge on the turntable."
         with mock.patch.object(generate, "_complete", return_value=reply):
@@ -40,21 +28,27 @@ class GeneratorSide(unittest.TestCase):
         with mock.patch.object(generate, "_complete", return_value="no marker here"):
             self.assertIsNone(generate.fact_check(DRAFT, 200))
 
+    def test_pick_best_reads_the_number(self):
+        for answer, want in (("2", 1), ("Draft 3.", 2), ("nope", 0), ("9", 0), (None, 0)):
+            with mock.patch.object(generate, "_complete", return_value=answer):
+                self.assertEqual(generate.pick_best(["a", "b", "c"]), want, answer)
 
+
+@mock.patch.object(main_x.generate, "pick_best", new=lambda *_a: 0)
 class ChecksOnTheRewrite(unittest.TestCase):
     def _draft(self, rewrite, extra=None):
         seen = []
 
-        def fake(_source, _prompt, _budget, _recent, _length, accept):
-            ok = accept(rewrite)
-            seen.append(ok)
-            return rewrite if ok else DRAFT
+        def fake_check(_draft, _budget):
+            seen.append(rewrite)
+            return rewrite
 
         with tempfile.TemporaryDirectory() as d, \
              mock.patch.object(main_x, "POST_LOG", Path(d) / "none.jsonl"), \
-             mock.patch.object(main_x.generate, "generate_post", side_effect=fake):
+             mock.patch.object(main_x.generate, "generate_post", return_value=DRAFT), \
+             mock.patch.object(main_x.generate, "fact_check", side_effect=fake_check):
             body, _why = main_x._draft("topic", 200, [], "short", [], extra)
-        return body, seen[0]
+        return body, body == rewrite
 
     def test_clean_rewrite_is_used(self):
         self.assertEqual(self._draft("Judge on the turntable."), ("Judge on the turntable.", True))

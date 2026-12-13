@@ -113,7 +113,6 @@ BANNED_PATTERNS = [r"that's not .+?, that's", r"isn't .+?, it's",
                    r"(?<!puerto )\bricans?\b",  # ethnic shorthand: the persona writes "Puerto Rican"
                    r"</?[a-z_]+[^>]*>"]  # leaked markup like </parameter>, never part of a real post
 BANNED_PHRASES = ["hot take", "unpopular opinion", "prove me wrong", "fight me"]
-STYLE_RETRIES = 2  # regenerations when a draft trips _stale()
 OPENER_LOOKBACK = 8  # no reusing the first word of this many recent posts
 PHRASE_LOOKBACK = 40  # no 4-word phrase shared with this many recent posts
 
@@ -161,14 +160,19 @@ def _copied(text: str, earlier: list[str]) -> str | None:
 SAME_TOPIC_OPENERS = 10  # no starting with the same two words as this many same-topic posts
 
 
+CANDIDATES = 3  # drafts that pass every check; the best one is picked (generate.pick_best)
+MAX_DRAFTS = 7  # generation calls per post at most, passing or not
+
+
 def _draft(
     topic: str, budget: int, recent: list[str], length: str, same_topic: list[str] = [], extra=None
 ) -> tuple[str | None, str]:
-    """Generates a post body, regenerating (up to STYLE_RETRIES times) when _stale() flags it, it
-    copies a 4-word phrase from any past post, or it starts with the same two words as one of the
-    last SAME_TOPIC_OPENERS `same_topic` posts. Copied phrases are fed back as "do not reuse".
-    The generator's fact-check rewrite is only used if it passes those checks plus `extra` (the
-    caller's own checks: text -> reason or None). Returns (body, "") or (None, reason)."""
+    """Generates up to CANDIDATES drafts that pass every check (_stale(), no 4-word phrase copied
+    from any past post, not the same first two words as one of the last SAME_TOPIC_OPENERS
+    `same_topic` posts, and `extra`: the caller's own checks, text -> reason or None), trying at
+    most MAX_DRAFTS times. Copied phrases are fed back as "do not reuse". The model then picks the
+    best candidate, and that one gets the fact-check rewrite if the rewrite passes the same
+    checks. Returns (body, "") or (None, reason)."""
     history = _past_posts(None) + list(recent)
 
     def check(text: str) -> tuple[str | None, str | None]:
@@ -180,29 +184,40 @@ def _draft(
             rule = f"4-word phrase from a past post: {phrase}"
         if rule is None and start:
             rule = f"same first two words as a recent same-topic post: {start}"
+        if rule is None and extra:
+            rule = extra(text)
         return rule, phrase
 
-    def rewrite_ok(text: str) -> bool:
-        rule = ("added a hashtag" if "#" in text else None) or check(text)[0] or (extra and extra(text))
-        if rule:
-            print(f"fact-check rewrite dropped ({rule}), keeping the draft: {text!r}")
-        _log({"fact_check": f"kept the draft: {rule}" if rule else "used the rewrite", "text": text})
-        return not rule
-
-    avoid = []
-    for attempt in range(STYLE_RETRIES + 1):
+    passing, avoid, rule, body = [], [], "no usable text (refused, empty, or too long)", None
+    for attempt in range(MAX_DRAFTS):
+        if len(passing) >= CANDIDATES:
+            break
         prompt = topic + "".join(f"\n\ndo not reuse: {p}" for p in avoid)
-        body = generate.generate_post("X (Twitter)", prompt, budget, recent[-20:], length, rewrite_ok)
+        body = generate.generate_post("X (Twitter)", prompt, budget, recent[-20:], length)
         if body is None:
-            return None, "no usable text (refused, empty, or too long)"
+            continue
         rule, phrase = check(body)
         if rule is None:
-            return body, ""
+            if body not in passing:
+                passing.append(body)
+            continue
         if phrase:
             avoid.append(phrase)
         print(f"draft rejected ({rule}): {body!r}")
         _log({"retry": rule, "attempt": attempt + 1, "text": body})
-    return None, f"still {rule} after {STYLE_RETRIES} retries — {body!r}"
+    if not passing:
+        return None, f"no draft passed after {MAX_DRAFTS} tries, last: {rule} — {body!r}"
+    best = passing[0] if len(passing) == 1 else passing[generate.pick_best(passing)]
+    if len(passing) > 1:
+        _log({"picked": best, "from": passing})
+    checked = generate.fact_check(best, budget)
+    if checked and checked != best:
+        why = ("added a hashtag" if "#" in checked else None) or check(checked)[0]
+        _log({"fact_check": f"kept the draft: {why}" if why else "used the rewrite", "text": checked})
+        if why is None:
+            print(f"fact_check: rewrote {best!r} -> {checked!r}")
+            best = checked
+    return best, ""
 
 
 TOPIC_LOOKBACK = 15  # earlier posts on the same topic shown to the model
@@ -251,6 +266,15 @@ def _with_hint(prompt: str, hint: str | None) -> str:
     )
 
 
+def _situation(posts_cfg: dict, topic: str, rng=random) -> str | None:
+    """One random situation from config that fits `topic`, with probability situations.chance."""
+    cfg = posts_cfg.get("situations") or {}
+    if not cfg.get("list") or rng.random() >= cfg.get("chance", 0):
+        return None
+    fits = [s["text"] for s in cfg["list"] if topic in s.get("topics", [topic])]
+    return rng.choice(fits) if fits else None
+
+
 def make_post(
     config: dict,
     recent: list[str],
@@ -287,6 +311,13 @@ def make_post(
             + "\n".join(f"- {p}" for p in earlier[-TOPIC_LOOKBACK:])
             + "\nDon't reuse any band, record, episode, character bit, or joke from these."
         )
+    situation = _situation(posts_cfg, topic["name"])
+    if situation:
+        prompt += (
+            f"\n\nWhat's going on with you right now: {situation}. Start from that, in your own"
+            " words, and get to the topic from there. Don't quote this note."
+        )
+        _log({"situation": situation, "topic": topic["name"]})
     month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
     for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
         body, why = _draft(

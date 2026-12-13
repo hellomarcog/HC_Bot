@@ -16,6 +16,8 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
 import main_x  # noqa: E402
 
 
+@mock.patch.object(main_x.generate, "fact_check", new=lambda *_a: None)
+@mock.patch.object(main_x.generate, "pick_best", new=lambda *_a: 0)
 class CopiedPhrases(unittest.TestCase):
     def test_copied_ignores_case_punctuation_and_hashtags(self):
         earlier = ["Real hardcore never needed a breakdown. #hardcore #punk"]
@@ -31,7 +33,7 @@ class CopiedPhrases(unittest.TestCase):
 
         def fake(_source, prompt, *_a):
             prompts.append(prompt)
-            return next(drafts)
+            return next(drafts, None)
 
         with tempfile.TemporaryDirectory() as d:
             log = Path(d) / "x_posts.jsonl"
@@ -48,7 +50,7 @@ class CopiedPhrases(unittest.TestCase):
         drafts = iter(["Other post about tahini today.", "picture it: Rose with pita."])
         with tempfile.TemporaryDirectory() as d, \
              mock.patch.object(main_x, "POST_LOG", Path(d) / "none.jsonl"), \
-             mock.patch.object(main_x.generate, "generate_post", side_effect=lambda *_a: next(drafts)), \
+             mock.patch.object(main_x.generate, "generate_post", side_effect=lambda *_a: next(drafts, None)), \
              mock.patch.object(main_x, "_log") as log:
             # "Picture it" is 11 posts back, so only the "Other post" opener counts.
             self.assertEqual(main_x._draft("topic", 200, [], "short", same_topic), ("picture it: Rose with pita.", ""))

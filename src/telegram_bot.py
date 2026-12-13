@@ -24,7 +24,7 @@ import requests
 import yaml
 from dotenv import load_dotenv
 
-from src import control, dashboard, decide, review
+from src import control, dashboard, decide, favorites, review
 
 ROOT = Path(__file__).resolve().parent.parent
 POST_LOG = ROOT / "logs" / "x_posts.jsonl"
@@ -51,6 +51,8 @@ COMMANDS = [
     ("pause", "Pause scheduled posts"),
     ("resume", "Resume scheduled posts"),
     ("topics", "Topic and photo scene names"),
+    ("good", "Mark a post you loved: /good (latest) or /good 2 (the one before)"),
+    ("bad", "Mark a post you didn't like: /bad or /bad 2"),
     ("approve", "Apply self-review suggestions: /approve 1 3 or /approve all"),
     ("reject", "Drop suggestions: /reject 2, or /reject for all"),
     ("details", "Full change + samples for a suggestion: /details 1"),
@@ -397,12 +399,36 @@ def cmd_review(chat_id: int, _args: str) -> None:
     send(chat_id, "🔍 Reviewing — results in a minute or two.")
 
 
+def _mark(chat_id: int, args: str, verdict: str) -> None:
+    arg = args.strip()
+    if arg and not arg.isdigit():
+        send(chat_id, f"Use /{verdict} for the latest post, or /{verdict} 2 for the one before it.")
+        return
+    entry = favorites.mark(verdict, int(arg or 1))
+    if entry is None:
+        send(chat_id, "No post with that number.")
+        return
+    good, bad = favorites.examples()
+    note = (f"He'll aim for that energy. Loved posts shown to him: {len(good)}." if verdict == "good"
+            else f"He'll steer away from that. Disliked posts shown to him: {len(bad)}.")
+    send(chat_id, f"{'👍' if verdict == 'good' else '👎'} Marked {verdict}:\n<i>{_esc(entry['text'])}</i>\n\n{note}")
+
+
+def cmd_good(chat_id: int, args: str) -> None:
+    _mark(chat_id, args, "good")
+
+
+def cmd_bad(chat_id: int, args: str) -> None:
+    _mark(chat_id, args, "bad")
+
+
 HANDLERS = {
     "status": cmd_status, "start": cmd_help, "help": cmd_help, "today": cmd_today, "posts": cmd_posts,
     "problems": cmd_problems, "stats": cmd_stats, "topics": cmd_topics, "post": cmd_post,
     "next": cmd_next, "clearnext": cmd_clearnext, "add": cmd_add, "skip": cmd_skip,
     "pause": cmd_pause, "resume": cmd_resume, "approve": cmd_approve, "reject": cmd_reject,
     "details": cmd_details, "undo": cmd_undo, "undocode": cmd_undocode, "review": cmd_review,
+    "good": cmd_good, "bad": cmd_bad,
 }
 
 
@@ -436,7 +462,7 @@ def check_alerts(chat_id: int, st: dict) -> None:
         if e.get("dry_run") or "plan" in e:
             continue
         if e.get("posted"):
-            caption = f"✅ <b>Posted</b> ({_esc(e.get('topic') or '')})\n{_esc(e.get('text') or '')}\n{_link(handle, e.get('id'))}"
+            caption = f"✅ <b>Posted</b> ({_esc(e.get('topic') or '')})\n{_esc(e.get('text') or '')}\n{_link(handle, e.get('id'))}\n/good or /bad"
             image = e.get("image")
             if image and (ROOT / image).exists():
                 send_photo(chat_id, str(ROOT / image), caption)

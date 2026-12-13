@@ -1,29 +1,39 @@
 """Generates in-character replies and original posts via the Claude API."""
 
+import re
 import os
 from pathlib import Path
 
 import anthropic
 from dotenv import load_dotenv
 
-from src import tuning, usage
+from src import favorites, tuning, usage
 
 load_dotenv()
 
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "persona" / "system_prompt.md"
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-opus-5-5"  # owner's choice 2026-12-13: better at comedy and voice than Sonnet
 
 _client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 _base_persona = PERSONA_PATH.read_text()
 
 
 def _persona() -> str:
-    """The persona plus the voice notes the self-review has learned (persona/lessons.md), read
-    fresh each call so an approved change applies to the next post."""
+    """The persona plus the voice notes the self-review has learned (persona/lessons.md) and the
+    owner's /good and /bad marks (src/favorites.py), read fresh each call so changes apply to the
+    next post."""
+    out = _base_persona
     notes = tuning.lessons()
-    if not notes:
-        return _base_persona
-    return f"{_base_persona}\n\n## Lessons from reviewing your past posts\n\n{notes}\n"
+    if notes:
+        out += f"\n\n## Lessons from reviewing your past posts\n\n{notes}\n"
+    good, bad = favorites.examples()
+    if good:
+        out += ("\n\n## Posts of yours the owner loved\n\nThe energy and kind of joke to aim for."
+                " Never copy or rework them.\n\n" + "\n".join(f"- {t}" for t in good) + "\n")
+    if bad:
+        out += ("\n\n## Posts of yours the owner didn't like\n\nAvoid whatever made these flat.\n\n"
+                + "\n".join(f"- {t}" for t in bad) + "\n")
+    return out
 
 
 def generate_reply(source_description: str, post_text: str, max_chars: int | None = None) -> str | None:
@@ -52,13 +62,11 @@ def generate_post(
     max_chars: int,
     recent_posts: list[str],
     length: str,
-    accept=None,
 ) -> str | None:
     """An original (non-reply) post about `topic`, in character. Returns None if refused, empty,
     or over max_chars. `recent_posts` are shown so the model doesn't repeat itself. `length` is
     "short", "medium", or "long" — mixing them keeps the feed from looking machine-made.
-    The draft then gets one fact_check() pass; the rewrite replaces it only if `accept(rewrite)`
-    (the caller's content checks) says so."""
+    Callers pick among several drafts (pick_best) and fact-check the winner (fact_check)."""
     recent = "\n".join(f"- {p}" for p in recent_posts) or "(none yet)"
     # "long" asks well under the hard limit: the model tends to overshoot by 10-30 characters.
     size = LENGTHS.get(length, f"{max_chars - 50} characters or fewer")
@@ -73,14 +81,23 @@ def generate_post(
         " post text, nothing else."
     )
     # Medium effort: only a few posts a day, and accuracy on names/trivia matters more here.
-    draft = _complete(content, effort="medium", max_chars=max_chars)
-    if draft is None or accept is None:
-        return draft
-    checked = fact_check(draft, max_chars)
-    if checked is None or checked == draft or not accept(checked):
-        return draft
-    print(f"fact_check: rewrote {draft!r} -> {checked!r}")
-    return checked
+    return _complete(content, effort="medium", max_chars=max_chars)
+
+
+def pick_best(drafts: list[str]) -> int:
+    """Index of the draft the model would post: funniest, most in voice, most specific. Falls
+    back to 0 if the answer can't be read."""
+    listed = "\n".join(f"{i + 1}. {d}" for i, d in enumerate(drafts))
+    content = (
+        f"Here are {len(drafts)} drafts for your next post:\n\n{listed}\n\n"
+        "Pick the one you'd actually post: the funniest, the most like you, the most specific, the"
+        " one people would stop on and react to. If the owner marked posts they loved, lean toward"
+        " that energy. Answer with just the number."
+    )
+    text = _complete(content, effort="low", max_chars=None) or ""
+    m = re.search(r"\d+", text)
+    n = int(m.group(0)) - 1 if m else 0
+    return n if 0 <= n < len(drafts) else 0
 
 
 def fact_check(draft: str, max_chars: int) -> str | None:

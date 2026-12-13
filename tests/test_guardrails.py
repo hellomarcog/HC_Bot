@@ -83,6 +83,8 @@ class DailyCap(unittest.TestCase):
         self.assertLessEqual(x["max_reply_chars"], 280)
 
 
+@mock.patch.object(main_x.generate, "fact_check", new=lambda *_a: None)
+@mock.patch.object(main_x.generate, "pick_best", new=lambda *_a: 0)
 class PostShape(unittest.TestCase):
     def test_post_fits_x_limit_with_hashtags(self):
         config = _config()

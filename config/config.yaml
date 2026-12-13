@@ -79,6 +79,58 @@ platforms:
           - {time: "15:42", topic: halloween}
         "2026-11-07":  # keep tonight's slot across the restart; make it a photo post
           - {time: "22:27", topic: photo}
+      # Situations: about half of regular posts start from one small thing happening in Sal's day
+      # (owner's choice, 2026-12-13). Picked at random among those whose topics include the post's
+      # topic (no topics = fits any). The model uses it as a jumping-off point, in its own words.
+      # Edit freely; keep them about his own made-up life, never real people or current events.
+      situations:
+        chance: 0.5
+        list:
+          - text: Capone (your Shih Tzu) is at the groomer and you're more nervous than you'd admit
+          - text: Capone barked at a pit bull twice his size on the walk and you were PROUD
+          - text: the vet said Capone needs to lose a pound and you took it personally
+          - text: some kid at the gym is filming himself between every set and hogging the bench
+          - text: just got back from the gym, the old guy who's been going since 1985 nodded at you
+          - text: somebody at the warehouse took your yogurt out the break-room fridge AGAIN
+          - text: the young supervisor with the clipboard called a meeting about "synergy"
+          - text: the forklift guy has his phone blasting music you can't stand on the dock
+          - text: inventory count day at the warehouse, 6am, nothing adds up
+          - text: your neighbor still hasn't given back the ladder he borrowed in 2019
+          - text: the neighbor's recycling bins blew onto your lawn again
+          - text: at your stool at the bar, the bartender put on the jukebox and it's actually good
+          - text: at the bar, some guy half your age is explaining hardcore to his date
+          - text: the deli guy remembered your order before you said it
+          - text: the deli ran out of the good pita
+          - text: at the convenience store at 11pm and the kid at the register has a band shirt on
+          - text: waiting on a delayed LIRR train into the city
+          - text: rain all day, stuck in the house going through old flyers and tapes
+          - text: found an old cassette in the glovebox of your car
+          - text: changing the oil in your car yourself because you don't trust nobody
+          - text: a coworker asked if you were "still into punk" like it's a phase
+          - text: somebody online said something about hardcore that has you heated
+            topics: [hardcore, debate, deathcore]
+          - text: you saw a hardcore dance-crew video on Instagram with matching outfits
+            topics: [hardcore, debate, deathcore]
+          - text: a local show this weekend and you're deciding if it's worth the drive
+            topics: [hardcore, debate]
+          - text: reorganizing your records and you can't decide what goes in the front
+            topics: [hardcore, debate]
+          - text: a kid at the gas station had a deathcore shirt on and asked you something
+            topics: [deathcore]
+          - text: deathcore leaking out of a car at the light next to you
+            topics: [deathcore]
+          - text: making hummus from scratch tonight and the tahini jar is almost empty
+            topics: [hummus]
+          - text: someone brought store-bought hummus to a cookout and put it next to yours
+            topics: [hummus]
+          - text: walked past the old spot where your friend (the one who switched up) taught you real hummus
+            topics: [hummus]
+          - text: Golden Girls rerun on tonight, Capone on your lap
+            topics: [golden girls]
+          - text: you can't sleep, so it's Golden Girls at 2am
+            topics: [golden girls]
+          - text: you saw a cheesecake at the deli and thought of the show
+            topics: [golden girls]
       # Photo posts: an AI-generated "selfie" of the character plus a caption (src/images.py).
       # Each scheduled post has `chance` of being a selfie instead of text-only (if the reference
       # image exists and OPENAI_API_KEY is set). Selfies count toward daily_post_cap like any post.
@@ -146,12 +198,12 @@ keywords:
 # call in logs/usage.jsonl by src/usage.py. Last checked 2026-11-07.
 costs:
   claude:  # per 1M tokens, by model (thinking tokens bill as output)
-    claude-sonnet-5-5:  # posts
+    claude-sonnet-5-5:  # posts until 2026-12-13
       input: 2.00
       output: 10.00
       cache_write: 2.50
       cache_read: 0.10
-    claude-opus-5-5:  # self-review (src/review.py)
+    claude-opus-5-5:  # posts (src/generate.py) and self-review (src/review.py)
       input: 4.00
       output: 20.00
       cache_write: 5.00
