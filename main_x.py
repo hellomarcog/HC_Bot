@@ -162,26 +162,40 @@ SAME_TOPIC_OPENERS = 10  # no starting with the same two words as this many same
 
 
 def _draft(
-    topic: str, budget: int, recent: list[str], length: str, same_topic: list[str] = []
+    topic: str, budget: int, recent: list[str], length: str, same_topic: list[str] = [], extra=None
 ) -> tuple[str | None, str]:
     """Generates a post body, regenerating (up to STYLE_RETRIES times) when _stale() flags it, it
     copies a 4-word phrase from any past post, or it starts with the same two words as one of the
     last SAME_TOPIC_OPENERS `same_topic` posts. Copied phrases are fed back as "do not reuse".
-    Returns (body, "") or (None, reason)."""
+    The generator's fact-check rewrite is only used if it passes those checks plus `extra` (the
+    caller's own checks: text -> reason or None). Returns (body, "") or (None, reason)."""
     history = _past_posts(None) + list(recent)
-    avoid = []
-    for attempt in range(STYLE_RETRIES + 1):
-        prompt = topic + "".join(f"\n\ndo not reuse: {p}" for p in avoid)
-        body = generate.generate_post("X (Twitter)", prompt, budget, recent[-20:], length)
-        if body is None:
-            return None, "no usable text (refused, empty, or too long)"
-        phrase = _copied(body, history)
-        start = _same_start(body, same_topic[-SAME_TOPIC_OPENERS:], 2)
-        rule = _stale(body, recent)
+
+    def check(text: str) -> tuple[str | None, str | None]:
+        """(rule the text breaks or None, phrase it copies or None)."""
+        phrase = _copied(text, history)
+        start = _same_start(text, same_topic[-SAME_TOPIC_OPENERS:], 2)
+        rule = _stale(text, recent)
         if rule is None and phrase:
             rule = f"4-word phrase from a past post: {phrase}"
         if rule is None and start:
             rule = f"same first two words as a recent same-topic post: {start}"
+        return rule, phrase
+
+    def rewrite_ok(text: str) -> bool:
+        rule = ("added a hashtag" if "#" in text else None) or check(text)[0] or (extra and extra(text))
+        if rule:
+            print(f"fact-check rewrite dropped ({rule}), keeping the draft: {text!r}")
+        _log({"fact_check": f"kept the draft: {rule}" if rule else "used the rewrite", "text": text})
+        return not rule
+
+    avoid = []
+    for attempt in range(STYLE_RETRIES + 1):
+        prompt = topic + "".join(f"\n\ndo not reuse: {p}" for p in avoid)
+        body = generate.generate_post("X (Twitter)", prompt, budget, recent[-20:], length, rewrite_ok)
+        if body is None:
+            return None, "no usable text (refused, empty, or too long)"
+        rule, phrase = check(body)
         if rule is None:
             return body, ""
         if phrase:
@@ -275,7 +289,10 @@ def make_post(
         )
     month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
     for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
-        body, why = _draft(_with_hint(prompt, hint), budget, recent, length, earlier)
+        body, why = _draft(
+            _with_hint(prompt, hint), budget, recent, length, earlier,
+            lambda t: _reused_name(t, month, topic["prompt"]) or _rejection(t, recent, config),
+        )
         if body is None:
             return None, f"{topic['name']}: {why}"
         name = _reused_name(body, month, topic["prompt"])
@@ -351,7 +368,10 @@ def make_selfie_post(
         )
     length = random.choice(["short", "medium"])  # captions stay brief
     for attempt in range(2):  # one regeneration if it starts like an earlier caption
-        body, why = _draft(_with_hint(topic, hint), budget, recent, length, earlier)
+        body, why = _draft(
+            _with_hint(topic, hint), budget, recent, length, earlier,
+            lambda t: _same_start(t, earlier) or _rejection(t, recent, config),
+        )
         if body is None:
             return None, f"selfie {scene['name']}: {why}"
         start = _same_start(body, earlier)

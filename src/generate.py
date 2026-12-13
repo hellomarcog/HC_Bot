@@ -47,11 +47,18 @@ LENGTHS = {
 
 
 def generate_post(
-    source_description: str, topic: str, max_chars: int, recent_posts: list[str], length: str
+    source_description: str,
+    topic: str,
+    max_chars: int,
+    recent_posts: list[str],
+    length: str,
+    accept=None,
 ) -> str | None:
     """An original (non-reply) post about `topic`, in character. Returns None if refused, empty,
     or over max_chars. `recent_posts` are shown so the model doesn't repeat itself. `length` is
-    "short", "medium", or "long" — mixing them keeps the feed from looking machine-made."""
+    "short", "medium", or "long" — mixing them keeps the feed from looking machine-made.
+    The draft then gets one fact_check() pass; the rewrite replaces it only if `accept(rewrite)`
+    (the caller's content checks) says so."""
     recent = "\n".join(f"- {p}" for p in recent_posts) or "(none yet)"
     # "long" asks well under the hard limit: the model tends to overshoot by 10-30 characters.
     size = LENGTHS.get(length, f"{max_chars - 50} characters or fewer")
@@ -66,7 +73,37 @@ def generate_post(
         " post text, nothing else."
     )
     # Medium effort: only a few posts a day, and accuracy on names/trivia matters more here.
-    return _complete(content, effort="medium", max_chars=max_chars)
+    draft = _complete(content, effort="medium", max_chars=max_chars)
+    if draft is None or accept is None:
+        return draft
+    checked = fact_check(draft, max_chars)
+    if checked is None or checked == draft or not accept(checked):
+        return draft
+    print(f"fact_check: rewrote {draft!r} -> {checked!r}")
+    return checked
+
+
+def fact_check(draft: str, max_chars: int) -> str | None:
+    """A second pass over a finished draft: lists its specific factual claims and rewrites it to
+    drop or soften any the model isn't highly confident of. Returns the rewrite, or None if
+    refused, unparseable, or over max_chars (the caller then keeps the original draft)."""
+    content = (
+        f"Here's a draft post of yours:\n\n{draft.strip()}\n\n"
+        "First list every specific factual claim in it: cast, characters, band members, release"
+        " years, episode origins, record and track names, venues, dates. Then rewrite the draft,"
+        " dropping or softening any claim you're not highly confident is correct. Keep everything"
+        " else as it is: same voice, same opinions, about the same length, one paragraph, no line"
+        " breaks. Don't add hashtags, @mentions, or links. If every claim holds up, repeat the draft"
+        " unchanged.\n\nEnd with a line that says REWRITE: followed by the post text and nothing after it."
+    )
+    text = _complete(content, effort="medium", max_chars=None)
+    if not text or "REWRITE:" not in text:
+        return None
+    text = text.rsplit("REWRITE:", 1)[1].strip()
+    if len(text) > max_chars:
+        print(f"fact_check: dropped, {len(text)} chars > {max_chars}: {text!r}")
+        return None
+    return text or None
 
 
 def _complete(user_content: str, effort: str, max_chars: int | None) -> str | None:
