@@ -6,6 +6,10 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Sign in</title>
 <style>
+  h3.sub { font-size: 13px; margin: 16px 0 6px; font-weight: 600; }
+  table.costs { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  table.costs th, table.costs td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  table.costs th { font-weight: 600; }
   :root {
     --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e4e2dc;
     --accent: #c2410c; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --bar: #c2410c;
@@ -169,16 +173,30 @@ function render(d) {
         <div class="stat"><b class="${d.month.problems ? "warn" : ""}">${d.month.problems}</b><span>failed / skipped</span></div>
       </div>
     </div>
-    ${d.costs ? `<div class="card">
+    ${d.costs ? (() => { const c = d.costs; const maxCost = Math.max(...(c.daily || []).map((x) => x.cost), 0.0001);
+      const byService = (o) => Object.entries(o || {}).map(([k, v]) => esc(SERVICE_NAMES[k] || k) + " " + money(v)).join(" · ");
+      return `<div class="card">
       <h2>Estimated cost</h2>
       <div class="stats">
-        <div class="stat"><b>${money(d.costs.month)}</b><span>${esc(d.month.label)}</span></div>
-        <div class="stat"><b>${money(d.costs.today)}</b><span>today</span></div>
-        <div class="stat"><b>${d.costs.per_post == null ? "—" : money(d.costs.per_post)}</b><span>per post (this month)</span></div>
+        <div class="stat"><b>${money(c.today)}</b><span>today</span></div>
+        <div class="stat"><b>${money(c.week ?? 0)}</b><span>this week (Mon–Sun)</span></div>
+        <div class="stat"><b>${money(c.month)}</b><span>${esc(d.month.label)}</span></div>
+        <div class="stat"><b>${money(c.projected_month ?? c.month)}</b><span>projected for the month</span></div>
+        <div class="stat"><b>${money(c.all_time ?? c.month)}</b><span>all time</span></div>
+        <div class="stat"><b>${c.per_post == null ? "—" : money(c.per_post)}</b><span>per post (this month)</span></div>
       </div>
-      <p class="meta" style="margin:10px 0 0">${Object.entries(d.costs.month_by_service).map(([k, v]) => esc(SERVICE_NAMES[k] || k) + " " + money(v)).join(" · ") || "No paid calls this month yet."}
-        ${d.costs.since ? " · tracked since " + esc(d.costs.since) : ""} · estimates; real bills are in each provider's console</p>
-    </div>` : ""}
+      <p class="meta" style="margin:10px 0 0">This month: ${byService(c.month_by_service) || "no paid calls yet"}</p>
+      ${c.all_time_by_service ? `<p class="meta" style="margin:4px 0 0">All time: ${byService(c.all_time_by_service)}</p>` : ""}
+      ${c.daily ? `<h3 class="sub">Daily, last 14 days</h3>
+      <div class="bars">${c.daily.map((x) => `<div class="${x.cost ? "" : "zero"}" style="height:${x.cost ? (x.cost / maxCost) * 100 : 3}%" title="${esc(x.date)}: ${money(x.cost)} (${byService(x.by_service) || "nothing"})"></div>`).join("")}</div>
+      <div class="axis"><span>${esc(c.daily[0].date)}</span><span>today ${money(c.today)}</span></div>
+      <table class="costs"><tr><th>Day</th><th>Cost</th><th>Breakdown</th></tr>${c.daily.slice(-7).reverse().map((x) => `<tr><td>${esc(x.date)}</td><td>${money(x.cost)}</td><td class="muted">${byService(x.by_service) || "—"}</td></tr>`).join("")}</table>` : ""}
+      ${c.weekly ? `<h3 class="sub">Weekly</h3>
+      <table class="costs"><tr><th>Week of</th><th>Cost</th></tr>${c.weekly.slice().reverse().map((w) => `<tr><td>${esc(w.start)}</td><td>${money(w.cost)}</td></tr>`).join("")}</table>` : ""}
+      ${c.monthly ? `<h3 class="sub">Monthly</h3>
+      <table class="costs"><tr><th>Month</th><th>Cost</th></tr>${c.monthly.slice().reverse().map((m) => `<tr><td>${esc(m.month)}</td><td>${money(m.cost)}</td></tr>`).join("")}</table>` : ""}
+      <p class="meta" style="margin:10px 0 0">${c.since ? "Tracked since " + esc(c.since) + " · " : ""}every paid call counts (drafts that got rejected, test runs, the self-review) · estimates; real bills are in each provider's console${c.self_code ? ` · self-written code builds: ${money(c.self_code)} API-equivalent, run on your Claude plan, not included above` : ""}</p>
+    </div>`; })() : ""}
     <div class="card">
       <h2>Posts per day — last ${d.history.length} days</h2>
       <div class="bars">${d.history.map((h) => `<div class="${h.posts ? "" : "zero"}" style="height:${h.posts ? (h.posts / maxDay) * 100 : 3}%" title="${esc(h.date)}: ${h.posts}"></div>`).join("")}</div>

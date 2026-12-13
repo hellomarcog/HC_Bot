@@ -43,6 +43,7 @@ COMMANDS = [
     ("posts", "Last 3 posts"),
     ("problems", "Recent failures and skips"),
     ("stats", "This month and the last 7 days"),
+    ("costs", "Spend: /costs, /costs daily, /costs weekly, /costs monthly"),
     ("post", "Post now: /post, /post photo [scene], /post <topic>"),
     ("next", "Guide the next post: /next <idea> (or /next 3 <idea>)"),
     ("clearnext", "Drop the /next guidance"),
@@ -217,8 +218,54 @@ def _money(v: float) -> str:
 def _cost_lines(c: dict) -> list[str]:
     by = " · ".join(f"{SERVICE_NAMES.get(k, k)} {_money(v)}" for k, v in c["month_by_service"].items())
     per = f" · {_money(c['per_post'])}/post" if c["per_post"] is not None else ""
-    return [f"<b>Est. cost</b>: {_money(c['month'])} this month · {_money(c['today'])} today{per}",
+    return [f"<b>Est. cost</b>: {_money(c['month'])} this month (projected {_money(c['projected_month'])})"
+            f" · {_money(c['today'])} today{per} · more in /costs",
             by or "No paid calls this month yet."]
+
+
+def _by(services: dict) -> str:
+    return " · ".join(f"{SERVICE_NAMES.get(k, k)} {_money(v)}" for k, v in services.items()) or "nothing"
+
+
+def cmd_costs(chat_id: int, args: str) -> None:
+    """/costs: totals. /costs daily | weekly | monthly: that breakdown."""
+    c = dashboard.build_snapshot()["costs"]
+    view = args.strip().lower()
+    if view.startswith("d"):
+        lines = ["<b>Cost by day</b> (last 14)"]
+        for x in reversed(c["daily"]):
+            day = datetime.fromisoformat(x["date"]).strftime("%a %b %-d")
+            lines.append(f"<code>{day:<10}</code> {_money(x['cost'])}  <i>{_esc(_by(x['by_service']))}</i>")
+    elif view.startswith("w"):
+        lines = ["<b>Cost by week</b> (Mon–Sun)"]
+        for w in reversed(c["weekly"]):
+            start = datetime.fromisoformat(w["start"]).strftime("%b %-d")
+            lines.append(f"<code>wk of {start:<7}</code> {_money(w['cost'])}")
+    elif view.startswith("m"):
+        lines = ["<b>Cost by month</b>"]
+        for m in reversed(c["monthly"]):
+            label = datetime.strptime(m["month"], "%Y-%m").strftime("%B %Y")
+            lines.append(f"<code>{label:<14}</code> {_money(m['cost'])}")
+    else:
+        per = _money(c["per_post"]) if c["per_post"] is not None else "—"
+        lines = [
+            "<b>Estimated cost</b>",
+            f"Today {_money(c['today'])} · yesterday {_money(c['yesterday'])}",
+            f"This week {_money(c['week'])} · last 7 days {_money(c['last7'])}",
+            f"This month {_money(c['month'])} · projected {_money(c['projected_month'])}",
+            f"Last month {_money(c['last_month'])} · all time {_money(c['all_time'])}",
+            f"Per post (this month) {per}",
+            "",
+            f"<b>This month</b>: {_esc(_by(c['month_by_service']))}",
+            f"<b>All time</b>: {_esc(_by(c['all_time_by_service']))}",
+            "",
+            "<i>/costs daily · /costs weekly · /costs monthly</i>",
+            f"<i>Since {c['since']}. Every paid call counts, including rejected drafts and test runs."
+            " Estimates; real bills are in each provider's console."
+            + (f" Self-written code builds: {_money(c['self_code'])} API-equivalent on your Claude plan, not included." if c.get("self_code") else "")
+            + "</i>",
+        ]
+    send(chat_id, "\n".join(lines))
 
 
 def cmd_stats(chat_id: int, _args: str) -> None:
@@ -428,7 +475,7 @@ HANDLERS = {
     "next": cmd_next, "clearnext": cmd_clearnext, "add": cmd_add, "skip": cmd_skip,
     "pause": cmd_pause, "resume": cmd_resume, "approve": cmd_approve, "reject": cmd_reject,
     "details": cmd_details, "undo": cmd_undo, "undocode": cmd_undocode, "review": cmd_review,
-    "good": cmd_good, "bad": cmd_bad,
+    "good": cmd_good, "bad": cmd_bad, "costs": cmd_costs,
 }
 
 

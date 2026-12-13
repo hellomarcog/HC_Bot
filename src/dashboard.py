@@ -94,25 +94,82 @@ def _plan_for(entries: list[dict], day: date) -> list[dict]:
     return slots
 
 
+SELF_CODE_LOG = ROOT / "logs" / "self_code.jsonl"
+
+
+def _self_code_cost() -> float:
+    """API-equivalent cost of self-written code builds (Claude Code on the owner's logged-in plan,
+    so not billed per use; shown for reference, never added to the totals)."""
+    total = 0.0
+    if SELF_CODE_LOG.exists():
+        for line in SELF_CODE_LOG.read_text().splitlines():
+            try:
+                total += json.loads(line).get("cost_usd") or 0
+            except json.JSONDecodeError:
+                continue
+    return round(total, 2)
+
+
 def _costs(posted: list[dict], today: date) -> dict:
-    """Estimated spend from logs/usage.jsonl (today, this month by service, per post)."""
+    """Estimated spend from logs/usage.jsonl: today, the last 14 days, weeks (Mon-Sun), months,
+    all time, by service, per post, and a projection for this month. Every paid call counts,
+    including dropped drafts, dry runs, and the self-review."""
     calls = usage.entries()
-    month = today.strftime("%Y-%m")
-    by_service = Counter()
+    day = lambda c: c["time"][:10]  # noqa: E731
+    by_day, by_service_day = Counter(), {}
     for c in calls:
-        if c["time"].startswith(month):
-            by_service[c["service"]] += c.get("cost", 0)
+        by_day[day(c)] += c.get("cost", 0)
+        by_service_day.setdefault(day(c), Counter())[c["service"]] += c.get("cost", 0)
+
+    def total(dates) -> float:
+        return round(sum(by_day[d] for d in dates), 4)
+
+    def services(pred) -> dict:
+        out = Counter()
+        for c in calls:
+            if pred(day(c)):
+                out[c["service"]] += c.get("cost", 0)
+        return {k: round(v, 4) for k, v in out.most_common()}
+
+    month = today.strftime("%Y-%m")
+    month_days = [d for d in by_day if d.startswith(month)]
+    last_month = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    days14 = [(today - timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+    week_start = today - timedelta(days=today.weekday())
+    weeks = []
+    for i in range(7, -1, -1):  # this week and the 7 before it
+        start = week_start - timedelta(weeks=i)
+        dates = [(start + timedelta(days=k)).isoformat() for k in range(7)]
+        if calls and dates[-1] >= day(calls[0]):  # skip weeks from before tracking began
+            weeks.append({"start": start.isoformat(), "cost": total(dates)})
+    months = sorted({d[:7] for d in by_day})
+    last7 = total([(today - timedelta(days=i)).isoformat() for i in range(7)])
+    days_in_month = ((today.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)).day
+    month_total = total(month_days)
     # Only posts made since tracking began, or the average is diluted by untracked older posts.
     tracked_from = calls[0]["time"] if calls else "9999"
     month_posts = sum(1 for e in posted if e["time"].startswith(month) and e["time"] >= tracked_from)
-    month_total = sum(by_service.values())
     return {
         "since": calls[0]["time"][:10] if calls else None,
-        "today": round(sum(c.get("cost", 0) for c in calls if c["time"].startswith(today.isoformat())), 4),
-        "month": round(month_total, 4),
-        "month_by_service": {k: round(v, 4) for k, v in by_service.most_common()},
+        "today": total([today.isoformat()]),
+        "yesterday": total([(today - timedelta(days=1)).isoformat()]),
+        "week": total([(week_start + timedelta(days=k)).isoformat() for k in range(7)]),
+        "last7": last7,
+        "month": month_total,
+        "last_month": total([d for d in by_day if d.startswith(last_month)]),
+        "all_time": round(sum(by_day.values()), 4),
+        # this month so far plus the last 7 days' daily average for the days left
+        "projected_month": round(month_total + last7 / 7 * (days_in_month - today.day), 2),
+        "month_by_service": services(lambda d: d.startswith(month)),
+        "all_time_by_service": services(lambda d: True),
+        "daily": [{"date": d, "cost": total([d]),
+                   "by_service": {k: round(v, 4) for k, v in by_service_day.get(d, Counter()).items()}}
+                  for d in days14],
+        "weekly": weeks,
+        "monthly": [{"month": m, "cost": total([d for d in by_day if d.startswith(m)])} for m in months],
         # per post counts every call that month, including generations that were dropped
         "per_post": round(month_total / month_posts, 4) if month_posts else None,
+        "self_code": _self_code_cost(),
     }
 
 
