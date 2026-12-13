@@ -9,8 +9,9 @@ topic_weights:
 hashtags:
   hummus:
   - '#hummus'
-  - '#homemade'
+  - '#tahini'
   - '#mezze'
+  - '#vegan'
   debate:
   - '#hxc'
   - '#hardcorepunk'
@@ -25,8 +26,8 @@ windows:
   end: '10:00'
 - start: '12:00'
   end: '13:30'
-- start: '18:30'
-  end: '21:30'
+- start: '19:00'
+  end: '23:00'
 hashtag_counts:
 - 1
 - 1
