@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from src import control, decide, generate, state, tuning
+from src import control, decide, generate, state, tuning, typos
 
 CONFIG_PATH = "config/config.yaml"
 POST_LOG = Path("logs/x_posts.jsonl")
@@ -287,6 +287,7 @@ def make_post(
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"{topic['name']}: {reason} — {body!r}"
+    body = typos.add(body, posts_cfg.get("typos"), budget)  # after every check, see src/typos.py
     return body + suffix, topic["name"]
 
 
@@ -362,6 +363,7 @@ def make_selfie_post(
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"selfie {scene['name']}: {reason} — {body!r}"
+    body = typos.add(body, x_cfg["posts"].get("typos"), budget)  # after every check, see src/typos.py
     out = IMAGE_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{scene['name'].replace(' ', '-')}.jpg"
     try:
         images.make_selfie(selfie_cfg, scene["image_prompt"], out, pov=pov)

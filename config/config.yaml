@@ -42,6 +42,8 @@ platforms:
       min_gap_minutes: 150  # at least this long between two posts on the same day
       # Hashtags per post, picked at random from this list (0 = none, like a lot of real posts).
       hashtag_counts: [0, 1, 1, 2]
+      # Thumb typos added to finished posts after all checks (src/typos.py): chance per post, max per post.
+      typos: {chance: 0.7, max: 2}
       # Each post picks one topic at random. Hashtags are chosen in code (not by the model),
       # from that topic's list only. No #hardcore: on X it's overwhelmingly porn.
       # No trending/event hashtags — automated posting about trending topics is against X rules.
