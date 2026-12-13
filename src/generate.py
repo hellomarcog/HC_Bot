@@ -12,7 +12,10 @@ from src import favorites, tuning, usage
 load_dotenv()
 
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "persona" / "system_prompt.md"
-MODEL = "claude-opus-5-5"  # owner's choice 2026-12-13: better at comedy and voice than Sonnet
+# Owner's choice 2026-12-13: Sonnet writes the drafts (several per post, so the cheap part), Opus
+# picks the best one and fact-checks it (better judgment on comedy, voice, and facts).
+DRAFT_MODEL = "claude-sonnet-5-5"
+JUDGE_MODEL = "claude-opus-5-5"
 
 _client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
 _base_persona = PERSONA_PATH.read_text()
@@ -47,7 +50,7 @@ def generate_reply(source_description: str, post_text: str, max_chars: int | Non
             " no line breaks."
         )
     content = f"Here's a post from {source_description}:\n\n{post_text.strip()}\n\n{instruction}"
-    return _complete(content, effort="low", max_chars=max_chars)
+    return _complete(content, DRAFT_MODEL, effort="low", max_chars=max_chars)
 
 
 LENGTHS = {
@@ -81,7 +84,7 @@ def generate_post(
         " post text, nothing else."
     )
     # Medium effort: only a few posts a day, and accuracy on names/trivia matters more here.
-    return _complete(content, effort="medium", max_chars=max_chars)
+    return _complete(content, DRAFT_MODEL, effort="medium", max_chars=max_chars)
 
 
 def pick_best(drafts: list[str]) -> int:
@@ -94,7 +97,7 @@ def pick_best(drafts: list[str]) -> int:
         " one people would stop on and react to. If the owner marked posts they loved, lean toward"
         " that energy. Answer with just the number."
     )
-    text = _complete(content, effort="low", max_chars=None) or ""
+    text = _complete(content, JUDGE_MODEL, effort="low", max_chars=None) or ""
     m = re.search(r"\d+", text)
     n = int(m.group(0)) - 1 if m else 0
     return n if 0 <= n < len(drafts) else 0
@@ -113,7 +116,7 @@ def fact_check(draft: str, max_chars: int) -> str | None:
         " breaks. Don't add hashtags, @mentions, or links. If every claim holds up, repeat the draft"
         " unchanged.\n\nEnd with a line that says REWRITE: followed by the post text and nothing after it."
     )
-    text = _complete(content, effort="medium", max_chars=None)
+    text = _complete(content, JUDGE_MODEL, effort="medium", max_chars=None)
     if not text or "REWRITE:" not in text:
         return None
     text = text.rsplit("REWRITE:", 1)[1].strip()
@@ -123,15 +126,19 @@ def fact_check(draft: str, max_chars: int) -> str | None:
     return text or None
 
 
-def _complete(user_content: str, effort: str, max_chars: int | None) -> str | None:
-    response = _client.messages.create(
-        model=MODEL,
-        # Thinking is always on for this model and counts toward max_tokens, so leave headroom
+def _complete(user_content: str, model: str, effort: str, max_chars: int | None) -> str | None:
+    response = _client.beta.messages.create(
+        model=model,
+        # Thinking is always on for these models and counts toward max_tokens, so leave headroom
         # beyond the short text itself.
         max_tokens=4000,
         output_config={"effort": effort},
-        system=_persona(),
+        # The persona (several thousand tokens) is the same for every call while a post is being
+        # made, so it's cached: one write per model, then reads at a twentieth of the price.
+        system=[{"type": "text", "text": _persona(), "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": user_content}],
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",  # a refused call re-runs on Anthropic's recommended fallback model
     )
     usage.record_claude(response.model, response.usage)  # every call costs, even dropped ones
     if response.stop_reason != "end_turn":  # refusal or cut off — don't post partial text

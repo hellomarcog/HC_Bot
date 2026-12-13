@@ -4,7 +4,7 @@ Every rule that decides whether a post goes out, in the order a post meets them.
 the draft is thrown away and a new one is generated; "skipped" means no post goes out in that slot.
 The code is the final word: each section names where its rule lives.
 
-Last updated 2026-12-13. When you add, remove, or change a rule, update this page.
+Last updated 2026-12-13 (drafts by Sonnet, pick and fact-check by Opus). When you add, remove, or change a rule, update this page.
 
 ## 1. Before anything is written
 
@@ -29,7 +29,7 @@ These shape what gets written, but nothing in code enforces them.
 - **Per-post prompt**: don't repeat recent takes, jokes or bands; no hashtags, @mentions or links;
   stay under the length.
 
-## 3. Each draft (failures are rewritten, up to 7 drafts per post)
+## 3. Each draft (failures are rewritten, up to 5 drafts per post)
 
 | Rule | Where |
 |---|---|
@@ -46,12 +46,12 @@ These shape what gets written, but nothing in code enforces them.
 | Contains a blocked word (whole word, plurals too): politics, Middle East conflict terms, "nazi", death/condolence phrases | `config/config.yaml` `guardrails.blocked_words`; `src/decide.py` |
 | Over 60% similar to a recent post (X bans near-duplicates) | `main_x.py` `_rejection` |
 
-If no draft passes after 7 tries, the slot is **skipped**.
+If no draft passes after 5 tries, the slot is **skipped**.
 
 ## 4. Choosing and checking the winner
 
-1. Up to **3 passing drafts** are collected, and the model picks the best one (`generate.pick_best`).
-2. **Fact-check**: a second pass removes or softens specific claims it isn't sure of
+1. Up to **2 passing drafts** are collected (written by Claude Sonnet 5.5), and Claude Opus 5.5 picks the best one (`generate.pick_best`).
+2. **Fact-check** (Claude Opus 5.5): a second pass removes or softens specific claims it isn't sure of
    (`generate.fact_check`). The rewrite is used only if it passes every check in section 3 and adds
    no hashtag; otherwise the picked draft goes out as written.
 

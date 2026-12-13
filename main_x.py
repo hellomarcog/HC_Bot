@@ -160,8 +160,8 @@ def _copied(text: str, earlier: list[str]) -> str | None:
 SAME_TOPIC_OPENERS = 10  # no starting with the same two words as this many same-topic posts
 
 
-CANDIDATES = 3  # drafts that pass every check; the best one is picked (generate.pick_best)
-MAX_DRAFTS = 7  # generation calls per post at most, passing or not
+CANDIDATES = 2  # drafts that pass every check; the best one is picked (generate.pick_best)
+MAX_DRAFTS = 5  # generation calls per post at most, passing or not
 
 
 def _draft(

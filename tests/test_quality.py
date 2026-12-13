@@ -34,9 +34,9 @@ class BestOf(unittest.TestCase):
 
     def test_picks_among_passing_drafts_only(self):
         body, cands = self._run(["Hot take one.", "Capone ate my pita.", "Fight me two.",
-                                 "Gym kid filming again.", "Deli out of pita."], pick=2)
-        self.assertEqual(cands, ["Capone ate my pita.", "Gym kid filming again.", "Deli out of pita."])
-        self.assertEqual(body, "Deli out of pita.")
+                                 "Gym kid filming again.", "Deli out of pita."], pick=1)
+        self.assertEqual(cands, ["Capone ate my pita.", "Gym kid filming again."])  # CANDIDATES = 2
+        self.assertEqual(body, "Gym kid filming again.")
 
     def test_single_passing_draft_skips_the_pick(self):
         body, cands = self._run(["Hot take one.", "Capone ate my pita."])
@@ -74,6 +74,22 @@ class Situations(unittest.TestCase):
         self.assertIsNone(main_x._situation({}, "hummus"))
         cfg = {"situations": {"chance": 0, "list": [{"text": "x"}]}}
         self.assertIsNone(main_x._situation(cfg, "hummus"))
+
+
+class Models(unittest.TestCase):
+    def test_sonnet_drafts_opus_judges_persona_cached(self):
+        sent = []
+        fake = mock.MagicMock()
+        fake.beta.messages.create.side_effect = lambda **kw: sent.append(kw) or mock.MagicMock(
+            stop_reason="end_turn", content=[mock.MagicMock(type="text", text="1")], model=kw["model"])
+        with mock.patch.object(generate, "_client", fake), mock.patch.object(generate.usage, "record_claude"):
+            generate.generate_post("X (Twitter)", "topic", 200, [], "short")
+            generate.pick_best(["a", "b"])
+            generate.fact_check("a", 200)
+        self.assertEqual([k["model"] for k in sent],
+                         ["claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5-5"])
+        for k in sent:
+            self.assertEqual(k["system"][0]["cache_control"], {"type": "ephemeral"})
 
 
 class Favorites(unittest.TestCase):
