@@ -11,7 +11,10 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
     os.environ.setdefault(key, "test-not-a-real-key")
 
 import main_x  # noqa: E402
-from src import favorites, generate  # noqa: E402
+from src import favorites, generate, rules  # noqa: E402
+
+CFG = {"guardrails": {"blocked_words": []}}
+CTX = rules.Context(config=CFG)
 
 
 class BestOf(unittest.TestCase):
@@ -29,7 +32,7 @@ class BestOf(unittest.TestCase):
              mock.patch.object(main_x.generate, "generate_post", side_effect=lambda *_a: next(it, None)), \
              mock.patch.object(main_x.generate, "pick_best", side_effect=fake_pick), \
              mock.patch.object(main_x.generate, "fact_check", return_value=rewrite):
-            body, _why = main_x._draft("topic", 200, [], "short")
+            body, _why = main_x._draft("topic", 200, CTX, "short")
         return body, seen.get("candidates")
 
     def test_picks_among_passing_drafts_only(self):
@@ -55,7 +58,7 @@ class BestOf(unittest.TestCase):
              mock.patch.object(main_x, "_log"), \
              mock.patch.object(main_x.generate, "generate_post",
                                side_effect=lambda *_a: calls.append(1) or "Hot take forever."):
-            body, why = main_x._draft("topic", 200, [], "short")
+            body, why = main_x._draft("topic", 200, CTX, "short")
         self.assertIsNone(body)
         self.assertEqual(len(calls), main_x.MAX_DRAFTS)
 

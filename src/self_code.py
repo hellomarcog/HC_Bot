@@ -17,6 +17,7 @@ Every step is reported to Telegram and logged to logs/self_code.jsonl.
 """
 
 import argparse
+import ast
 import fcntl
 import json
 import os
@@ -48,11 +49,13 @@ PROTECTED = {
     "CLAUDE.md", ".env", ".env.example", ".gitignore", "requirements.txt",
     "config/tuning.yaml", "persona/system_prompt.md", "persona/lessons.md",
     "src/tuning.py", "src/review.py", "src/self_code.py", "src/decide.py", "src/state.py",
-    "src/x_api.py", "src/telegram_bot.py", "src/dashboard.py", "src/images.py", "src/control.py",
-    "src/act.py", "src/browser.py", "src/x_read.py", "main.py", "dashboard/index.html",
-    "tests/test_guardrails.py", "tests/test_tuning_record.py",
+    "src/rules.py", "src/x_api.py", "src/telegram_bot.py", "src/dashboard.py", "src/images.py",
+    "src/control.py", "src/act.py", "src/browser.py", "src/x_read.py", "main.py",
+    "dashboard/index.html",
 }
-PROTECTED_DIRS = ("deploy/", ".github/", "persona/")
+# Every existing test file counts too: a change that rewrites the test for a rule is the same as
+# changing the rule. New tests are still welcome — that's what ALLOWED_NEW is for.
+PROTECTED_DIRS = ("deploy/", ".github/", "persona/", "tests/")
 ALLOWED_NEW = ("src/", "tests/", "docs/")
 
 load_dotenv(ROOT / ".env")
@@ -72,7 +75,8 @@ The change the owner approved:
 
 Rules:
 - Implement only this change, as small and simple as the surrounding code. Match its style and comment density.
-- Do NOT edit these protected files at all: {protected}, or anything under {protected_dirs}. If the change can't be done without them, change nothing and say why.
+- Do NOT edit these protected files at all: {protected}, or anything under {protected_dirs}. New files are allowed only under {allowed_new} — adding a test is fine, changing an existing one is not. If the change can't be done without them, change nothing and say why.
+- Nothing outside src/x_api.py may import tweepy: that module is protected and is the bot's whole X surface.
 - Don't change any existing value in config/config.yaml (you may add new keys if the change needs a setting).
 - Never add replies, @mentions, following, likes, searching or reading other accounts, links in posts, or anything that loosens the daily cap or the content checks.
 - No new dependencies. Don't run the bot, post anything, call any API, or use the network. Don't commit — that happens after checks.
@@ -152,17 +156,36 @@ def _get(value, path):
     return value
 
 
+def imports_tweepy(source: str) -> bool:
+    """True if this source pulls in the X client, however it's spelled or renamed."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "tweepy" for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "tweepy":
+            return True
+        if isinstance(node, ast.Call) and getattr(node.func, "name", getattr(node.func, "id", "")) in (
+            "__import__", "import_module"):
+            for arg in node.args:
+                if isinstance(arg, ast.Constant) and arg.value == "tweepy":
+                    return True
+    return False
+
+
 def check(wt: Path) -> str | None:
     """Why this worktree's change can't ship, or None if it passes every check."""
     modified, new = _changed_files(wt)
     if not modified and not new:
         return "Claude Code made no changes"
-    for f in modified + new:
+    for f in modified:
         if f in PROTECTED or f.startswith(PROTECTED_DIRS):
             return f"touched protected file {f}"
     for f in new:
         if not f.startswith(ALLOWED_NEW):
             return f"added a file outside src/, tests/, docs/: {f}"
+        if f.endswith(".py") and imports_tweepy((wt / f).read_text()):
+            # src/x_api.py is protected, so the API surface is fixed. A new module that imports the
+            # client can call whatever it wants, including the calls this repo decided against.
+            return f"{f}: imports tweepy — X access goes through src/x_api.py"
     old_cfg = yaml.safe_load((ROOT / "config" / "config.yaml").read_text())
     try:
         new_cfg = yaml.safe_load((wt / "config" / "config.yaml").read_text())
@@ -234,7 +257,8 @@ def _run(idea_id: str, title: str, idea: str, dry_run: bool = False) -> None:
         return _fail(idea_id, title, f"couldn't create worktree: {r.stderr.strip()}", None, branch)
     try:
         prompt = INSTRUCTIONS.format(title=title, idea=idea, python=PYTHON,
-                                     protected=", ".join(sorted(PROTECTED)), protected_dirs=", ".join(PROTECTED_DIRS))
+                                     protected=", ".join(sorted(PROTECTED)), protected_dirs=", ".join(PROTECTED_DIRS),
+                                     allowed_new=", ".join(ALLOWED_NEW))
         # Restricted Claude Code: file tools plus running the tests and reading git state. No
         # web, no other shell commands, no commits; .env is outside the worktree anyway.
         cc = subprocess.run(

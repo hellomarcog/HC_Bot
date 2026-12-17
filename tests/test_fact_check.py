@@ -14,9 +14,10 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
     os.environ.setdefault(key, "test-not-a-real-key")
 
 import main_x  # noqa: E402
-from src import generate  # noqa: E402
+from src import generate, rules  # noqa: E402
 
 DRAFT = "Judge on the turntable, coffee going cold."
+CTX = rules.Context(config={"guardrails": {"blocked_words": []}})
 
 
 class GeneratorSide(unittest.TestCase):
@@ -36,7 +37,7 @@ class GeneratorSide(unittest.TestCase):
 
 @mock.patch.object(main_x.generate, "pick_best", new=lambda *_a: 0)
 class ChecksOnTheRewrite(unittest.TestCase):
-    def _draft(self, rewrite, extra=None):
+    def _draft(self, rewrite):
         seen = []
 
         def fake_check(_draft, _budget):
@@ -47,7 +48,7 @@ class ChecksOnTheRewrite(unittest.TestCase):
              mock.patch.object(main_x, "POST_LOG", Path(d) / "none.jsonl"), \
              mock.patch.object(main_x.generate, "generate_post", return_value=DRAFT), \
              mock.patch.object(main_x.generate, "fact_check", side_effect=fake_check):
-            body, _why = main_x._draft("topic", 200, [], "short", [], extra)
+            body, _why = main_x._draft("topic", 200, CTX, "short")
         return body, body == rewrite
 
     def test_clean_rewrite_is_used(self):
@@ -58,10 +59,10 @@ class ChecksOnTheRewrite(unittest.TestCase):
             self.assertEqual(self._draft(bad), (DRAFT, False), bad)
 
     def test_callers_checks_apply_to_the_rewrite(self):
-        config = {"guardrails": {"blocked_words": []}}
-        extra = lambda t: main_x._rejection(t, [], config)  # noqa: E731
-        self.assertEqual(self._draft("yo @somebody, Judge rules.", extra), (DRAFT, False))
-        self.assertEqual(self._draft("Judge rules, see www.example.com", extra), (DRAFT, False))
+        # There is no caller-specific check any more: one rule table, judged the same way for a draft
+        # and for its rewrite.
+        self.assertEqual(self._draft("yo @somebody, Judge rules."), (DRAFT, False))
+        self.assertEqual(self._draft("Judge rules, see www.example.com"), (DRAFT, False))
 
 
 if __name__ == "__main__":

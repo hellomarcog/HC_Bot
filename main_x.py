@@ -17,7 +17,6 @@ picks random times for them inside the configured windows, at least min_gap_minu
 """
 
 import argparse
-import difflib
 import json
 import os
 import random
@@ -29,7 +28,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from src import control, decide, generate, state, tuning, typos
+from src import control, generate, rules, state, tuning, typos
 
 CONFIG_PATH = "config/config.yaml"
 POST_LOG = Path("logs/x_posts.jsonl")
@@ -94,113 +93,33 @@ def special_day(posts_cfg: dict, day: date) -> list[tuple[datetime, str | None]]
     ]
 
 
-def _rejection(text: str, recent: list[str], config: dict) -> str | None:
-    """Why this post must not go out, or None if it's fine. Simple checks, easy to tune."""
-    if "@" in text:
-        return "contains an @mention"  # automated mentions need opt-in under X's rules
-    if "http" in text or "www." in text:
-        return "contains a link"
-    word = decide.blocked_word(text, config["guardrails"].get("blocked_words", []))
-    if word:
-        return f"blocked word: {word}"
-    for old in recent:
-        if difflib.SequenceMatcher(None, text.lower(), old.lower()).ratio() > 0.6:
-            return "too similar to a recent post"  # X bans duplicate/near-duplicate posts
-    return None
-
-
-BANNED_PATTERNS = [r"that's not .+?, that's", r"isn't .+?, it's",
-                   r"(?<!puerto )\bricans?\b",  # ethnic shorthand: the persona writes "Puerto Rican"
-                   r"</?[a-z_]+[^>]*>"]  # leaked markup like </parameter>, never part of a real post
-BANNED_PHRASES = ["hot take", "unpopular opinion", "prove me wrong", "fight me"]
-OPENER_LOOKBACK = 8  # no reusing the first word of this many recent posts
-PHRASE_LOOKBACK = 40  # no 4-word phrase shared with this many recent posts
-
-
-def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", text.lower().replace("’", "'"))
-
-
-def _stale(text: str, recent: list[str]) -> str | None:
-    """Which tired-phrasing rule this draft breaks, or None. Rejected drafts get regenerated."""
-    lower = text.lower().replace("’", "'")
-    for pattern in BANNED_PATTERNS:
-        if re.search(pattern, lower):
-            return f"banned pattern: {pattern}"
-    for phrase in BANNED_PHRASES:
-        if phrase in lower:
-            return f"banned phrase: {phrase}"
-    if "—" in text:
-        return "em dash"
-    words = _words(text)
-    if words and words[0] in {(_words(old) or [""])[0] for old in recent[-OPENER_LOOKBACK:]}:
-        return f"same opener as a recent post: {words[0]}"
-    phrase = _copied(text, recent[-PHRASE_LOOKBACK:])
-    if phrase:
-        return f"4-word phrase from a recent post: {phrase}"
-    return None
-
-
-def _grams(text: str) -> set[tuple[str, ...]]:
-    """Every 4-word sequence in the text, lowercased, hashtags and punctuation ignored."""
-    words = _words(re.sub(r"#\S+", " ", text))
-    return {tuple(words[i : i + 4]) for i in range(len(words) - 3)}
-
-
-def _copied(text: str, earlier: list[str]) -> str | None:
-    """A 4-word phrase this draft shares with any of `earlier`, or None."""
-    grams = _grams(text)
-    for old in earlier:
-        shared = grams & _grams(old)
-        if shared:
-            return " ".join(min(shared))
-    return None
-
-
-SAME_TOPIC_OPENERS = 10  # no starting with the same two words as this many same-topic posts
+# The content rules live in src/rules.py — the file the self-code path cannot edit, so the checks are
+# enforced rather than promised. This is the only place a post gets judged.
 
 
 CANDIDATES = 2  # drafts that pass every check; the best one is picked (generate.pick_best)
 MAX_DRAFTS = 5  # generation calls per post at most, passing or not
 
 
-def _draft(
-    topic: str, budget: int, recent: list[str], length: str, same_topic: list[str] = [], extra=None
-) -> tuple[str | None, str]:
-    """Generates up to CANDIDATES drafts that pass every check (_stale(), no 4-word phrase copied
-    from any past post, not the same first two words as one of the last SAME_TOPIC_OPENERS
-    `same_topic` posts, and `extra`: the caller's own checks, text -> reason or None), trying at
-    most MAX_DRAFTS times. Copied phrases are fed back as "do not reuse". The model then picks the
-    best candidate, and that one gets the fact-check rewrite if the rewrite passes the same
-    checks. Returns (body, "") or (None, reason)."""
-    history = _past_posts(None) + list(recent)
-
-    def check(text: str) -> tuple[str | None, str | None]:
-        """(rule the text breaks or None, phrase it copies or None)."""
-        phrase = _copied(text, history)
-        start = _same_start(text, same_topic[-SAME_TOPIC_OPENERS:], 2)
-        rule = _stale(text, recent)
-        if rule is None and phrase:
-            rule = f"4-word phrase from a past post: {phrase}"
-        if rule is None and start:
-            rule = f"same first two words as a recent same-topic post: {start}"
-        if rule is None and extra:
-            rule = extra(text)
-        return rule, phrase
-
+def _draft(topic: str, budget: int, ctx: rules.Context, length: str) -> tuple[str | None, str]:
+    """Generates up to CANDIDATES drafts that pass every rule in src/rules.py, trying at most
+    MAX_DRAFTS times. Copied phrases are fed back to the generator as "do not reuse". The model then
+    picks the best candidate, and that one gets the fact-check rewrite if the rewrite passes the same
+    rules. Returns (body, "") or (None, reason)."""
     passing, avoid, rule, body = [], [], "no usable text (refused, empty, or too long)", None
     for attempt in range(MAX_DRAFTS):
         if len(passing) >= CANDIDATES:
             break
         prompt = topic + "".join(f"\n\ndo not reuse: {p}" for p in avoid)
-        body = generate.generate_post("X (Twitter)", prompt, budget, recent[-20:], length)
+        body = generate.generate_post("X (Twitter)", prompt, budget, list(ctx.recent)[-20:], length)
         if body is None:
             continue
-        rule, phrase = check(body)
+        rule = rules.check(body, ctx)
         if rule is None:
             if body not in passing:
                 passing.append(body)
             continue
+        phrase = rules.copied_phrase(body, ctx)  # fed back as "do not reuse", not just logged
         if phrase:
             avoid.append(phrase)
         print(f"draft rejected ({rule}): {body!r}")
@@ -212,7 +131,7 @@ def _draft(
         _log({"picked": best, "from": passing})
     checked = generate.fact_check(best, budget)
     if checked and checked != best:
-        why = ("added a hashtag" if "#" in checked else None) or check(checked)[0]
+        why = ("added a hashtag" if "#" in checked else None) or rules.check(checked, ctx)
         _log({"fact_check": f"kept the draft: {why}" if why else "used the rewrite", "text": checked})
         if why is None:
             print(f"fact_check: rewrote {best!r} -> {checked!r}")
@@ -221,7 +140,6 @@ def _draft(
 
 
 TOPIC_LOOKBACK = 15  # earlier posts on the same topic shown to the model
-NAME_LOOKBACK = timedelta(days=30)  # no reusing a capitalized name from same-topic posts this recent
 
 
 def _past_posts(topic: str | None, since: datetime | None = None) -> list[str]:
@@ -242,18 +160,6 @@ def _past_posts(topic: str | None, since: datetime | None = None) -> list[str]:
                 continue
             posts.append(re.sub(r"(\s+#\S+)+\s*$", "", e["text"]))
     return posts
-
-
-def _reused_name(text: str, earlier: list[str], topic_prompt: str) -> str | None:
-    """A capitalized multi-word name (band, album, episode) in this draft that an earlier post also
-    has, or None. Names from the topic's own prompt (e.g. "Golden Girls") don't count."""
-    for name in re.findall(r"[A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+)+", text):
-        name = re.sub(r"^The\s+", "", name)  # "The Golden Girls" counts as "Golden Girls"
-        if " " not in name or name.lower() in topic_prompt.lower():
-            continue
-        if any(name.lower() in old.lower() for old in earlier):
-            return name
-    return None
 
 
 def _with_hint(prompt: str, hint: str | None) -> str:
@@ -318,22 +224,20 @@ def make_post(
             " words, and get to the topic from there. Don't quote this note."
         )
         _log({"situation": situation, "topic": topic["name"]})
-    month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
-    for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
-        body, why = _draft(
-            _with_hint(prompt, hint), budget, recent, length, earlier,
-            lambda t: _reused_name(t, month, topic["prompt"]) or _rejection(t, recent, config),
-        )
-        if body is None:
-            return None, f"{topic['name']}: {why}"
-        name = _reused_name(body, month, topic["prompt"])
-        if name is None:
-            break
-        print(f"draft rejected (name from a recent {topic['name']} post: {name}): {body!r}")
-        _log({"retry": f"name from a recent same-topic post: {name}", "attempt": attempt + 1, "text": body})
-    else:
-        return None, f"{topic['name']}: still names {name!r} from a recent post — {body!r}"
-    reason = _rejection(body, recent, config)
+    month = _past_posts(topic["name"], since=datetime.now() - rules.NAME_LOOKBACK)
+    ctx = rules.Context(
+        config=config,
+        recent=tuple(recent),
+        past=tuple(_past_posts(None) + recent),
+        same_topic=tuple(earlier)[-rules.SAME_TOPIC_OPENERS:],
+        names=tuple(month),
+        topic_prompt=topic["prompt"],
+        start_words=rules.TOPIC_START_WORDS,
+    )
+    body, why = _draft(_with_hint(prompt, hint), budget, ctx, length)
+    if body is None:
+        return None, f"{topic['name']}: {why}"
+    reason = rules.check(body, ctx)  # belt: nothing publishes without every rule passing
     if reason:
         return None, f"{topic['name']}: {reason} — {body!r}"
     body = typos.add(body, posts_cfg.get("typos"), budget)  # after every check, see src/typos.py
@@ -354,14 +258,6 @@ CAPTION_LOOKBACK = 10  # earlier captions for the same scene shown to the model
 def _past_captions(scene_name: str) -> list[str]:
     """Captions already posted for this selfie scene, oldest first, trailing hashtags stripped."""
     return _past_posts(f"selfie: {scene_name}")
-
-
-def _same_start(text: str, earlier: list[str], n: int = 3) -> str | None:
-    """The first n words, if an earlier post starts with the same n."""
-    start = _words(text)[:n]
-    if len(start) == n and any(_words(old)[:n] == start for old in earlier):
-        return " ".join(start)
-    return None
 
 
 def make_selfie_post(
@@ -398,21 +294,18 @@ def make_selfie_post(
             + "\nTake a different angle this time. Don't reuse their openers or jokes."
         )
     length = random.choice(["short", "medium"])  # captions stay brief
-    for attempt in range(2):  # one regeneration if it starts like an earlier caption
-        body, why = _draft(
-            _with_hint(topic, hint), budget, recent, length, earlier,
-            lambda t: _same_start(t, earlier) or _rejection(t, recent, config),
-        )
-        if body is None:
-            return None, f"selfie {scene['name']}: {why}"
-        start = _same_start(body, earlier)
-        if start is None:
-            break
-        print(f"caption rejected (same start as an earlier one: {start}): {body!r}")
-        _log({"retry": f"same start as an earlier caption: {start}", "attempt": attempt + 1, "text": body})
-    else:
-        return None, f"selfie {scene['name']}: still starts like an earlier caption — {body!r}"
-    reason = _rejection(body, recent, config)
+    ctx = rules.Context(
+        config=config,
+        recent=tuple(recent),
+        past=tuple(_past_posts(None) + recent),
+        same_topic=tuple(earlier),
+        names=(),  # the reused-name rule never fires for captions, as before
+        start_words=rules.CAPTION_START_WORDS,
+    )
+    body, why = _draft(_with_hint(topic, hint), budget, ctx, length)
+    if body is None:
+        return None, f"selfie {scene['name']}: {why}"
+    reason = rules.check(body, ctx)
     if reason:
         return None, f"selfie {scene['name']}: {reason} — {body!r}"
     body = typos.add(body, x_cfg["posts"].get("typos"), budget)  # after every check, see src/typos.py
@@ -429,15 +322,15 @@ def make_selfie_post(
 
 
 def _publish(post: dict) -> str | None:
-    """Sends one post to X. Returns its id, or None if X refused it (logged)."""
-    import tweepy
-
-    from src import x_api  # imported here so dry runs never touch the X API
+    """Sends one post through src/x_api.py — the only module that talks to X, and it's protected, so
+    the API surface the bot has is the surface x_api exposes. Returns the post id, or None if X
+    refused it (logged)."""
+    from src import x_api  # here, not at import time: importing main_x shouldn't need the X client or its keys
 
     try:
         media_ids = [x_api.upload_image(post["image"], post["alt"])] if post.get("image") else None
         post_id = x_api.post(post["text"], media_ids)
-    except tweepy.TweepyException as e:
+    except x_api.XError as e:
         # Rate limit (429), billing/permission (402/403), duplicate post, etc. Not recorded as a
         # post, so it doesn't count toward the cap.
         print(f"post failed: {e}")
@@ -461,7 +354,7 @@ def post_once(
         print("daily post cap reached")
         _log({"posted": False, "skipped": "daily post cap reached"})
         return None
-    recent = state.recent_posts("x", PHRASE_LOOKBACK)
+    recent = state.recent_posts("x", rules.PHRASE_LOOKBACK)
     hint = control.hint()
     selfie_cfg = posts_cfg.get("selfies", {})
     photo_scene = None
@@ -505,7 +398,7 @@ def dry_run(config: dict) -> None:
         plan = special_day(posts_cfg, day) or [(t, None) for t in plan_day(posts_cfg, day)]
         print(f"  {day:%a %b %d}: " + (", ".join(f"{t:%-I:%M %p}" + (f" ({topic})" if topic else "") for t, topic in plan) or "no posts"))
     print()
-    recent = list(state.recent_posts("x", PHRASE_LOOKBACK))
+    recent = list(state.recent_posts("x", rules.PHRASE_LOOKBACK))
     last_topic = None
     for _ in range(DRY_RUN_POSTS):
         text, topic_or_reason = make_post(config, recent, last_topic)
@@ -522,7 +415,7 @@ def dry_run(config: dict) -> None:
 
 def selfie_dry_run(config: dict, scene: str | None) -> None:
     """Makes one selfie post (image costs money) and saves it, but doesn't post or touch state."""
-    post, reason = make_selfie_post(config, state.recent_posts("x", PHRASE_LOOKBACK), scene)
+    post, reason = make_selfie_post(config, state.recent_posts("x", rules.PHRASE_LOOKBACK), scene)
     if post is None:
         print(f"skipped — {reason}")
         return

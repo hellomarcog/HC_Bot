@@ -15,6 +15,9 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
     os.environ.setdefault(key, "test-not-a-real-key")
 
 import main_x  # noqa: E402
+from src import rules  # noqa: E402
+
+CFG = {"guardrails": {"blocked_words": []}}
 
 
 class TopicNames(unittest.TestCase):
@@ -34,16 +37,17 @@ class TopicNames(unittest.TestCase):
                 self.assertEqual(
                     main_x._past_posts("hardcore"), ["Bad Brains forever.", "Minor Threat said it all."]
                 )
-                since = datetime.now() - main_x.NAME_LOOKBACK
+                since = datetime.now() - rules.NAME_LOOKBACK
                 self.assertEqual(main_x._past_posts("hardcore", since=since), ["Minor Threat said it all."])
 
     def test_reused_name(self):
         earlier = ["Minor Threat said it all.", "Blanche on The Golden Girls was right."]
         prompt = "a Golden Girls take"
-        self.assertEqual(main_x._reused_name("Nobody tops Minor Threat.", earlier, prompt), "Minor Threat")
-        self.assertIsNone(main_x._reused_name("Cro-Mags Age Of Quarrel rules.", earlier, prompt))
-        self.assertIsNone(main_x._reused_name("The Golden Girls never missed.", earlier, prompt))
-        self.assertIsNone(main_x._reused_name("Then I left. Real hummus wins.", earlier, prompt))
+        ctx = rules.Context(config=CFG, names=tuple(earlier), topic_prompt=prompt)
+        self.assertEqual(rules.reused_name("Nobody tops Minor Threat.", ctx), "Minor Threat")
+        self.assertIsNone(rules.reused_name("Cro-Mags Age Of Quarrel rules.", ctx))
+        self.assertIsNone(rules.reused_name("The Golden Girls never missed.", ctx))
+        self.assertIsNone(rules.reused_name("Then I left. Real hummus wins.", ctx))
 
 
 if __name__ == "__main__":

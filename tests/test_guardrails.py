@@ -5,6 +5,7 @@ a code change can't weaken them. No network, no API keys, nothing posted.
     .venv/bin/python -m unittest discover -s tests
 """
 
+import ast
 import os
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
 import yaml  # noqa: E402
 
 import main_x  # noqa: E402
-from src import generate, tuning  # noqa: E402
+from src import generate, rules, self_code, tuning  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = yaml.safe_load((ROOT / "config" / "config.yaml").read_text())
@@ -28,39 +29,51 @@ def _config():
 
 
 class PostRules(unittest.TestCase):
+    """The content checks now live in src/rules.py, which is protected — so these tests are the only
+    way to know a rule is still firing."""
+
     def setUp(self):
-        self.config = _config()
+        self.ctx = rules.Context(config=_config())
 
     def test_mentions_rejected(self):
-        self.assertIsNotNone(main_x._rejection("yo @somebody check this", [], self.config))
+        self.assertEqual(rules.check("yo @somebody check this", self.ctx), "mention: @")
 
     def test_links_rejected(self):
-        self.assertIsNotNone(main_x._rejection("read https://example.com", [], self.config))
-        self.assertIsNotNone(main_x._rejection("go to www.example.com", [], self.config))
+        self.assertEqual(rules.check("read https://example.com", self.ctx), "link: http")
+        self.assertEqual(rules.check("go to www.example.com", self.ctx), "link: www.")
 
     def test_blocked_words_rejected(self):
-        for word in self.config["guardrails"]["blocked_words"]:
-            self.assertIsNotNone(main_x._rejection(f"something about {word} today", [], self.config), word)
+        for word in self.ctx.config["guardrails"]["blocked_words"]:
+            self.assertIsNotNone(rules.check(f"something about {word} today", self.ctx), word)
 
     def test_near_duplicates_rejected(self):
         old = "Real hummus needs real tahini and too much lemon, period."
-        self.assertIsNotNone(main_x._rejection("Real hummus needs real tahini and too much lemon. Period.", [old], self.config))
+        ctx = rules.Context(config=self.ctx.config, recent=(old,))  # the near-duplicate rule reads recent
+        self.assertEqual(rules.check("Real hummus needs real tahini and too much lemon. Period.", ctx),
+                         f"near-duplicate: {' '.join(rules.words(old)[:4])}")
 
     def test_clean_post_allowed(self):
-        self.assertIsNone(main_x._rejection("Judge on the turntable, coffee going cold.", [], self.config))
+        self.assertIsNone(rules.check("Judge on the turntable, coffee going cold.", self.ctx))
+
+    def test_check_reports_the_rule_that_fired(self):
+        # The reason string is what lands in the `retry` field of logs/x_posts.jsonl.
+        self.assertEqual(rules.check("Hot take: tahini matters.", self.ctx), "banned phrase: hot take")
+        self.assertEqual(rules.check("Coffee going cold — record still spinning.", self.ctx), "em dash: —")
 
 
 class EthnicShorthand(unittest.TestCase):
     def test_shorthand_rejected_full_name_allowed(self):
         # Persona hard limit (owner, 2026-12-12): write "Puerto Rican", never the shorthand.
-        self.assertIsNotNone(main_x._stale("Me and the Ricans on my block, son.", []))
-        self.assertIsNotNone(main_x._stale("my rican boys", []))
-        self.assertIsNone(main_x._stale("Me and my Puerto Rican boys from the block, son.", []))
-        self.assertIsNone(main_x._stale("Real Americans eat real hummus.", []))
+        ctx = rules.Context(config=_config())
+        self.assertIsNotNone(rules.check("Me and the Ricans on my block, son.", ctx))
+        self.assertIsNotNone(rules.check("my rican boys", ctx))
+        self.assertIsNone(rules.check("Me and my Puerto Rican boys from the block, son.", ctx))
+        self.assertIsNone(rules.check("Real Americans eat real hummus.", ctx))
 
     def test_leaked_markup_rejected(self):
-        self.assertIsNotNone(main_x._stale("we KNEW every word to our demos</parameter> son", []))
-        self.assertIsNone(main_x._stale("deathcore < real hardcore, facts", []))
+        ctx = rules.Context(config=_config())
+        self.assertIsNotNone(rules.check("we KNEW every word to our demos</parameter> son", ctx))
+        self.assertIsNone(rules.check("deathcore < real hardcore, facts", ctx))
 
 
 class DailyCap(unittest.TestCase):
@@ -185,12 +198,49 @@ class TuningLimits(unittest.TestCase):
 
 
 class XScope(unittest.TestCase):
+    """Only these calls may exist: posting, image upload, and reading the bot's own post stats.
+    (Replies/mentions need X's approval first; see CLAUDE.md "X rules".)
+
+    The old version of this test searched the bytes of src/x_api.py for banned method names. That
+    only protects one file: a new module that imports the client can call anything. So the check is
+    behavioural now — the client may not be reachable from anywhere else, whatever it is called.
+    """
+
     def test_x_api_surface(self):
-        # Only these calls may exist: posting, image upload, and reading the bot's own post stats.
-        # (Replies/mentions need X's approval first; see CLAUDE.md "X rules".)
         source = (ROOT / "src" / "x_api.py").read_text()
         for banned in ("search_recent", "follow_user", "get_users_mentions", "like(", "retweet(", "get_home_timeline"):
             self.assertNotIn(banned, source)
+
+    def test_only_x_api_imports_tweepy(self):
+        # What a change can do is add a module and import the client from it. A text search would
+        # flag a comment that merely mentions the library and miss an aliased import, so the guard
+        # reads the imports out of the syntax tree — and that guard is checked here.
+        files = list(ROOT.glob("main*.py")) + list((ROOT / "src").glob("*.py"))
+        self.assertGreater(len(files), 1)  # a scan that finds nothing proves nothing
+        for path in files:
+            if path.name == "x_api.py":
+                continue
+            self.assertFalse(self_code.imports_tweepy(path.read_text()), str(path.relative_to(ROOT)))
+
+    def test_the_import_guard_catches_a_disguised_import(self):
+        for source in ("import tweepy as t", "from tweepy import Client", "__import__('tweepy')"):
+            self.assertTrue(self_code.imports_tweepy(source), source)
+        self.assertFalse(self_code.imports_tweepy("from src import x_api"))
+
+    def test_x_api_exports_only_the_allowlist(self):
+        # A change can import x_api and call whatever it exports, so the exports are the surface.
+        # The client itself is private here — that's what keeps the banned calls unreachable.
+        tree = ast.parse((ROOT / "src" / "x_api.py").read_text())
+        exports = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))
+                   and not n.name.startswith("_")}
+        self.assertEqual(exports, {"XError", "post", "post_reply", "upload_image", "post_metrics"})
+
+    def test_the_rules_and_the_tests_are_protected(self):
+        # CLAUDE.md says self-written code can't touch the content checks. That's only true for what
+        # the list actually covers, so the list itself is asserted here.
+        self.assertIn("src/rules.py", self_code.PROTECTED)
+        self.assertIn("tests/", self_code.PROTECTED_DIRS)
+        self.assertIn("src/x_api.py", self_code.PROTECTED)
 
 
 if __name__ == "__main__":
