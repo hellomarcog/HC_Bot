@@ -14,6 +14,9 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
     os.environ.setdefault(key, "test-not-a-real-key")
 
 import main_x  # noqa: E402
+from src import rules  # noqa: E402
+
+CFG = {"guardrails": {"blocked_words": []}}
 
 
 @mock.patch.object(main_x.generate, "fact_check", new=lambda *_a: None)
@@ -21,9 +24,10 @@ import main_x  # noqa: E402
 class CopiedPhrases(unittest.TestCase):
     def test_copied_ignores_case_punctuation_and_hashtags(self):
         earlier = ["Real hardcore never needed a breakdown. #hardcore #punk"]
-        self.assertEqual(main_x._copied("REAL hardcore, never needed it", earlier), "real hardcore never needed")
-        self.assertIsNone(main_x._copied("Breakdown #hardcore #punk forever", earlier))
-        self.assertIsNone(main_x._copied("Real hardcore is a feeling.", earlier))
+        ctx = rules.Context(config=CFG, past=tuple(earlier))
+        self.assertEqual(rules.copied_phrase("REAL hardcore, never needed it", ctx), "real hardcore never needed")
+        self.assertIsNone(rules.copied_phrase("Breakdown #hardcore #punk forever", ctx))
+        self.assertIsNone(rules.copied_phrase("Real hardcore is a feeling.", ctx))
 
     def test_draft_checks_whole_history_and_feeds_phrase_back(self):
         entries = [{"time": "2026-01-01T12:00:00", "posted": True, "topic": "hummus", "text": "Store tahini is a crime against chickpeas."}]
@@ -41,7 +45,8 @@ class CopiedPhrases(unittest.TestCase):
             with mock.patch.object(main_x, "POST_LOG", log), \
                  mock.patch.object(main_x.generate, "generate_post", side_effect=fake), \
                  mock.patch.object(main_x, "_log"):
-                self.assertEqual(main_x._draft("topic", 200, [], "short"), ("Chickpeas deserve better.", ""))
+                ctx = rules.Context(config=CFG, past=tuple(main_x._past_posts(None)))
+                self.assertEqual(main_x._draft("topic", 200, ctx, "short"), ("Chickpeas deserve better.", ""))
         self.assertNotIn("do not reuse", prompts[0])
         self.assertIn("do not reuse: store tahini is a", prompts[1])
 
@@ -53,7 +58,9 @@ class CopiedPhrases(unittest.TestCase):
              mock.patch.object(main_x.generate, "generate_post", side_effect=lambda *_a: next(drafts, None)), \
              mock.patch.object(main_x, "_log") as log:
             # "Picture it" is 11 posts back, so only the "Other post" opener counts.
-            self.assertEqual(main_x._draft("topic", 200, [], "short", same_topic), ("picture it: Rose with pita.", ""))
+            ctx = rules.Context(config=CFG, same_topic=tuple(same_topic[-rules.SAME_TOPIC_OPENERS:]),
+                                start_words=rules.TOPIC_START_WORDS)
+            self.assertEqual(main_x._draft("topic", 200, ctx, "short"), ("picture it: Rose with pita.", ""))
             self.assertEqual(log.call_count, 1)
 
 

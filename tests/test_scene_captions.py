@@ -14,6 +14,9 @@ for key in ("ANTHROPIC_API_KEY", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", 
     os.environ.setdefault(key, "test-not-a-real-key")
 
 import main_x  # noqa: E402
+from src import rules  # noqa: E402
+
+CFG = {"guardrails": {"blocked_words": []}}
 
 
 class SceneCaptions(unittest.TestCase):
@@ -37,9 +40,10 @@ class SceneCaptions(unittest.TestCase):
 
     def test_same_start(self):
         earlier = ["Store tahini again, folks.", "Rose would cry."]
-        self.assertEqual(main_x._same_start("store tahini AGAIN? come on", earlier), "store tahini again")
-        self.assertIsNone(main_x._same_start("Store tahini is a crime.", earlier))
-        self.assertIsNone(main_x._same_start("Rose would", earlier))  # under three words
+        ctx = rules.Context(config=CFG, same_topic=tuple(earlier))
+        self.assertEqual(rules.same_start("store tahini AGAIN? come on", ctx), "store tahini again")
+        self.assertIsNone(rules.same_start("Store tahini is a crime.", ctx))
+        self.assertIsNone(rules.same_start("Rose would", ctx))  # under three words
 
 
 if __name__ == "__main__":

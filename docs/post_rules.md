@@ -4,7 +4,7 @@ Every rule that decides whether a post goes out, in the order a post meets them.
 the draft is thrown away and a new one is generated; "skipped" means no post goes out in that slot.
 The code is the final word: each section names where its rule lives.
 
-Last updated 2026-12-13 (drafts by Sonnet, pick and fact-check by Opus). When you add, remove, or change a rule, update this page.
+Last updated 2026-12-17 (rules moved to one table in `src/rules.py`; drafts by Sonnet, pick and fact-check by Opus). When you add, remove, or change a rule, update this page.
 
 ## 1. Before anything is written
 
@@ -31,20 +31,28 @@ These shape what gets written, but nothing in code enforces them.
 
 ## 3. Each draft (failures are rewritten, up to 5 drafts per post)
 
+The rules are one table in `src/rules.py`: a name plus a predicate over a `Context` (the lists that
+rule is allowed to look at). `rules.check()` is the only place a post gets judged — `main_x.py` just
+builds the `Context` and calls it. Every rule runs against every draft, so the order below decides
+which reason gets reported, not whether a post is allowed. The reported reason is what lands in the
+`retry` field of `logs/x_posts.jsonl`, so hit rates are countable straight out of the log. A rule
+that reads an empty list can't fire — that's how the caption path leaves the reused-name rule out of
+play (`names=()`). Each rule is exercised by `tests/test_rules.py`.
+
 | Rule | Where |
 |---|---|
 | Over the length budget (280 minus the hashtags), refused, or empty: dropped, never cut short | `src/generate.py` `_complete` |
-| Banned phrases: "hot take", "unpopular opinion", "prove me wrong", "fight me" | `main_x.py` `BANNED_PHRASES` |
-| Banned patterns: "that's not X, that's Y", "isn't X, it's Y", the ethnic shorthand "Rican(s)" (write "Puerto Rican"), leaked markup like `</parameter>` | `main_x.py` `BANNED_PATTERNS` |
-| Em dash (—) | `main_x.py` `_stale` |
-| Same first word as any of the last 8 posts | `main_x.py` `OPENER_LOOKBACK` |
-| Shares any 4-word phrase with any past post, ever (the phrase is fed back as "do not reuse") | `main_x.py` `_copied` |
-| Same first two words as one of the last 10 posts on the same topic (or, for photos, any earlier caption for that scene) | `main_x.py` `_same_start` |
-| Text posts: names a band, record or episode (capitalized multi-word name) used in a same-topic post in the last 30 days | `main_x.py` `_reused_name` |
-| Contains `@` (no automated mentions, X rules) | `main_x.py` `_rejection` |
-| Contains a link (`http`, `www.`) | `main_x.py` `_rejection` |
-| Contains a blocked word (whole word, plurals too): politics, Middle East conflict terms, "nazi", death/condolence phrases | `config/config.yaml` `guardrails.blocked_words`; `src/decide.py` |
-| Over 60% similar to a recent post (X bans near-duplicates) | `main_x.py` `_rejection` |
+| Contains `@` (no automated mentions, X rules) | `src/rules.py` `mention` |
+| Contains a link (`http`, `www.`) | `src/rules.py` `link` |
+| Contains a blocked word (whole word, plurals too): politics, Middle East conflict terms, "nazi", death/condolence phrases | `config/config.yaml` `guardrails.blocked_words`; `src/rules.py` `blocked word` through `src/decide.py` |
+| Over 60% similar to a recent post (X bans near-duplicates) | `src/rules.py` `near-duplicate` |
+| Banned phrases: "hot take", "unpopular opinion", "prove me wrong", "fight me" | `src/rules.py` `banned phrase` |
+| Banned patterns: "that's not X, that's Y", "isn't X, it's Y", the ethnic shorthand "Rican(s)" (write "Puerto Rican"), leaked markup like `</parameter>` | `src/rules.py` `banned pattern` |
+| Em dash (—) | `src/rules.py` `em dash` |
+| Same first word as any of the last 8 posts | `src/rules.py` `reused opener` |
+| Shares any 4-word phrase with any past post, ever (the phrase is fed back as "do not reuse") | `src/rules.py` `copied phrase` |
+| Same first two words as one of the last 10 posts on the same topic (or, for photos, any earlier caption for that scene) | `src/rules.py` `same start` |
+| Text posts: names a band, record or episode (capitalized multi-word name) used in a same-topic post in the last 30 days | `src/rules.py` `reused name` |
 
 If no draft passes after 5 tries, the slot is **skipped**.
 
@@ -72,4 +80,6 @@ If no draft passes after 5 tries, the slot is **skipped**.
   sign-off (see CLAUDE.md "Non-negotiables").
 - **Self-review approvals**: only `persona/lessons.md` and the tunable settings in
   `config/tuning.yaml`. Self-written code can add checks but can't touch the guardrail files or
-  tests (`src/self_code.py` `PROTECTED`).
+  tests (`src/self_code.py` `PROTECTED`, which now covers `src/rules.py` and all of `tests/` — a
+  change that rewrites the test for a rule is the same as changing the rule). It also can't import
+  the X client anywhere but `src/x_api.py`, which is the bot's whole X surface.
