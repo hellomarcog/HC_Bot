@@ -356,6 +356,37 @@ def _past_captions(scene_name: str) -> list[str]:
     return _past_posts(f"selfie: {scene_name}")
 
 
+SCENE_COOLDOWN_POSTS = 3  # a scene sits out after being in any of the last 3 selfie posts...
+SCENE_COOLDOWN = timedelta(days=4)  # ...or any selfie post in the last 4 days, whichever covers more
+
+
+def _scene_history() -> list[tuple[datetime, str]]:
+    """(time, scene name) of every posted selfie, oldest first."""
+    if not POST_LOG.exists():
+        return []
+    history = []
+    with POST_LOG.open() as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("posted") and str(e.get("topic", "")).startswith("selfie: ") and e.get("time"):
+                history.append((datetime.fromisoformat(e["time"]), e["topic"][len("selfie: "):]))
+    return history
+
+
+def _pick_scene(scenes: list[dict], history: list[tuple[datetime, str]], now: datetime) -> dict:
+    """A random scene not used recently (see SCENE_COOLDOWN*); if all were, the least recently used."""
+    recent = {name for _, name in history[-SCENE_COOLDOWN_POSTS:]}
+    recent |= {name for t, name in history if t >= now - SCENE_COOLDOWN}
+    fresh = [s for s in scenes if s["name"] not in recent]
+    if fresh:
+        return random.choice(fresh)
+    last_used = {name: t for t, name in history}  # later entries overwrite earlier ones
+    return min(scenes, key=lambda s: last_used.get(s["name"], datetime.min))
+
+
 def _same_start(text: str, earlier: list[str], n: int = 3) -> str | None:
     """The first n words, if an earlier post starts with the same n."""
     start = _words(text)[:n]
@@ -378,7 +409,9 @@ def make_selfie_post(
         scenes = [s for s in scenes if s["name"] == scene_name]
         if not scenes:
             return None, f"no scene named {scene_name!r}"
-    scene = random.choice(scenes)
+        scene = scenes[0]  # an asked-for scene skips the cooldown
+    else:
+        scene = _pick_scene(scenes, _scene_history(), datetime.now())
     n_tags = min(random.choice(x_cfg["posts"]["hashtag_counts"]), len(scene["hashtags"]))
     tags = random.sample(scene["hashtags"], k=n_tags)
     parts = [p for p in [selfie_cfg.get("label", ""), *tags] if p]  # label "" = no label

@@ -65,6 +65,9 @@ If no draft passes after 5 tries, the slot is **skipped**.
 - **Photos**: image prompts come from config scenes, never the model; no readable text except his
   LOYALTY tattoo, no logos, band names or real people; always a one-hand iPhone shot; alt text says
   "AI-generated photo".
+- **Photo scene cooldown**: a randomly picked scene skips any scene from the last 3 photo posts or
+  the last 4 days, whichever covers more; if every scene is out, the least recently used one goes
+  (`main_x.py` `_pick_scene`). A scene asked for by name (`/post photo <scene>`) skips this.
 
 ## 6. What can change these rules
 
