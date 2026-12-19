@@ -4,23 +4,21 @@ topic_weights:
   hardcore: 1.5
   deathcore: 0.6
   debate: 0.8
-  hummus: 1.0
-  golden girls: 1.1
+  hummus: 0.8
+  golden girls: 1.4
 hashtags:
   hummus:
   - '#hummus'
   - '#tahini'
   - '#mezze'
-  - '#vegan'
   debate:
-  - '#hxc'
-  - '#hardcorepunk'
-  - '#punk'
-  hardcore:
-  - '#hxc'
-  - '#hardcorepunk'
-  - '#punk'
   - '#NYHC'
+  - '#hxc'
+  - '#hardcorepunk'
+  hardcore:
+  - '#NYHC'
+  - '#hxc'
+  - '#hardcorepunk'
 windows:
 - start: 08:30
   end: '10:00'
