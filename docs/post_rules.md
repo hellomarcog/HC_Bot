@@ -28,6 +28,8 @@ These shape what gets written, but nothing in code enforces them.
 - **Owner's marks**: posts marked `/good` (aim for this) and `/bad` (avoid this) in Telegram.
 - **Per-post prompt**: don't repeat recent takes, jokes or bands; no hashtags, @mentions or links;
   stay under the length.
+- **Post time**: the post's New York weekday and time (e.g. "It is Sunday, 9:08 in the morning").
+  A situation that doesn't fit that time (see the time-of-day rule below) isn't used.
 
 ## 3. Each draft (failures are rewritten, up to 5 drafts per post)
 
@@ -41,6 +43,7 @@ These shape what gets written, but nothing in code enforces them.
 | Shares any 4-word phrase with any past post, ever (the phrase is fed back as "do not reuse") | `main_x.py` `_copied` |
 | Same first two words as one of the last 10 posts on the same topic (or, for photos, any earlier caption for that scene) | `main_x.py` `_same_start` |
 | Text posts: names a band, record or episode (capitalized multi-word name) used in a same-topic post in the last 30 days | `main_x.py` `_reused_name` |
+| Wrong time of day: "tonight", "tonite", "this evening" or "last call" before 16:00; "this morning", "6am" or "coffee" from 14:00 on (New York time) | `main_x.py` `_wrong_time` |
 | Contains `@` (no automated mentions, X rules) | `main_x.py` `_rejection` |
 | Contains a link (`http`, `www.`) | `main_x.py` `_rejection` |
 | Contains a blocked word (whole word, plurals too): politics, Middle East conflict terms, "nazi", death/condolence phrases | `config/config.yaml` `guardrails.blocked_words`; `src/decide.py` |

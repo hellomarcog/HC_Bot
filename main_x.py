@@ -275,6 +275,26 @@ def _situation(posts_cfg: dict, topic: str, rng=random) -> str | None:
     return rng.choice(fits) if fits else None
 
 
+LATE_WORDS = re.compile(r"\b(tonight|tonite|this evening|last call)\b", re.I)  # not before 16:00
+EARLY_WORDS = re.compile(r"\b(this morning|6\s?a\.?m\b|coffee)", re.I)  # not after 14:00
+
+
+def _clock(now: datetime) -> str:
+    """The post's local time for the prompt, e.g. "It is Sunday, 9:08 in the morning."."""
+    h = now.hour
+    part = "in the morning" if 5 <= h < 12 else "in the afternoon" if 12 <= h < 17 else "in the evening"
+    part = "at night" if h < 5 or h >= 21 else part
+    return f"\n\nIt is {now:%A}, {h % 12 or 12}:{now.minute:02d} {part}."
+
+
+def _wrong_time(text: str, now: datetime) -> str | None:
+    """Why the text doesn't fit the post's time of day (e.g. "tonight" at 9am), or None."""
+    late = LATE_WORDS.search(text) if now.hour < 16 else None
+    early = EARLY_WORDS.search(text) if now.hour >= 14 else None
+    hit = late or early
+    return f"says {hit.group(0)!r} at {now:%H:%M}" if hit else None
+
+
 def make_post(
     config: dict,
     recent: list[str],
@@ -311,18 +331,22 @@ def make_post(
             + "\n".join(f"- {p}" for p in earlier[-TOPIC_LOOKBACK:])
             + "\nDon't reuse any band, record, episode, character bit, or joke from these."
         )
+    now = datetime.now(ZoneInfo(posts_cfg["timezone"]))  # posts are made at their slot time
     situation = _situation(posts_cfg, topic["name"])
+    if situation and _wrong_time(situation, now):  # e.g. "Golden Girls rerun on tonight" at 9am
+        situation = None
     if situation:
         prompt += (
             f"\n\nWhat's going on with you right now: {situation}. Start from that, in your own"
             " words, and get to the topic from there. Don't quote this note."
         )
         _log({"situation": situation, "topic": topic["name"]})
+    prompt += _clock(now)
     month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
     for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
         body, why = _draft(
             _with_hint(prompt, hint), budget, recent, length, earlier,
-            lambda t: _reused_name(t, month, topic["prompt"]) or _rejection(t, recent, config),
+            lambda t: _reused_name(t, month, topic["prompt"]) or _wrong_time(t, now) or _rejection(t, recent, config),
         )
         if body is None:
             return None, f"{topic['name']}: {why}"
@@ -430,11 +454,13 @@ def make_selfie_post(
             + "\n".join(f"- {c}" for c in earlier[-CAPTION_LOOKBACK:])
             + "\nTake a different angle this time. Don't reuse their openers or jokes."
         )
+    now = datetime.now(ZoneInfo(x_cfg["posts"]["timezone"]))
+    topic += _clock(now)
     length = random.choice(["short", "medium"])  # captions stay brief
     for attempt in range(2):  # one regeneration if it starts like an earlier caption
         body, why = _draft(
             _with_hint(topic, hint), budget, recent, length, earlier,
-            lambda t: _same_start(t, earlier) or _rejection(t, recent, config),
+            lambda t: _same_start(t, earlier) or _wrong_time(t, now) or _rejection(t, recent, config),
         )
         if body is None:
             return None, f"selfie {scene['name']}: {why}"
