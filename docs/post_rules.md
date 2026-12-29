@@ -51,6 +51,12 @@ These shape what gets written, but nothing in code enforces them.
 
 If no draft passes after 5 tries, the slot is **skipped**.
 
+**Lint (text posts, after the picked draft is fact-checked)**: if the post opens with a band or
+record name from the persona's music facts (NYHC, Elsewhere, Long Island lines), or, except on
+golden girls posts, uses fewer than 2 terms from the slang list, the whole draft step runs once more
+with a note naming the problem. The second draft is kept either way; if none passes, the first one
+goes out, so this never skips a slot (`main_x.py` `_lint`; `platforms.x.posts.lint` in config).
+
 ## 4. Choosing and checking the winner
 
 1. Up to **2 passing drafts** are collected (written by Claude Sonnet 5.5), and Claude Opus 5.5 picks the best one (`generate.pick_best`).

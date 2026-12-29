@@ -45,6 +45,15 @@ platforms:
       # Thumb typos added to finished posts after all checks (src/typos.py): chance per post, max per post.
       # all_caps: chance the whole post body goes out in caps (hashtags stay as they are).
       typos: {chance: 0.7, max: 2, all_caps: 0.2}
+      # Draft lint (main_x.py _lint): a text post that opens with a band or record name from the
+      # persona's facts list, or (except golden girls) has fewer than min_slang of these terms, is
+      # regenerated once with a note naming the problem; the second draft is kept either way.
+      lint:
+        min_slang: 2
+        skip_slang_topics: ["golden girls"]
+        slang: [son, B, word, deadass, wildin, buggin, on the strength, word to mother, my man, herb,
+                sheisty, grimy, fronting, frontin, money, crib, whip, no lie, straight up, facts,
+                ya heard, mad]
       # Each post picks one topic at random. Hashtags are chosen in code (not by the model),
       # from that topic's list only. No #hardcore: on X it's overwhelmingly porn.
       # No trending/event hashtags — automated posting about trending topics is against X rules.

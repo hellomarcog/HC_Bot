@@ -295,6 +295,50 @@ def _wrong_time(text: str, now: datetime) -> str | None:
     return f"says {hit.group(0)!r} at {now:%H:%M}" if hit else None
 
 
+MUSIC_FACTS = ("NYHC", "Elsewhere", "Long Island")  # band/record lines of the persona's facts list
+
+
+def _music_facts() -> str:
+    """The band and record lines of "Facts you can count on" in the persona, labels cut off."""
+    lines = generate.PERSONA_PATH.read_text().splitlines()
+    return "\n".join(l.split(":", 1)[1] for l in lines if l.startswith(tuple(f"- {m}" for m in MUSIC_FACTS)))
+
+
+def _band_opener(text: str, facts: str) -> str | None:
+    """The band or record name the draft opens with, or None. A match is the first two words as a
+    capitalized phrase in the facts, or the first word alone where the facts list it as a name
+    (followed by a comma or a parenthesis, e.g. "Leeway," or "SSD (Boston)")."""
+    words = re.findall(r"[\w'’-]+", text)[:2]
+    if not words:
+        return None
+    edge = r"(?<![\w'’-])"
+    tries = [(" ".join(words), r"(?![\w'’-])")] if len(words) == 2 else []
+    tries.append((words[0], r"(?=,| \()"))
+    for phrase, end in tries:
+        for m in re.finditer(edge + re.escape(phrase) + end, facts, re.I):
+            if m.group(0)[0].isupper():  # "in the 80s" in the facts isn't a name
+                return phrase
+    return None
+
+
+def _slang(text: str, terms: list[str]) -> list[str]:
+    """The slang terms (whole words, any case) that appear in the text."""
+    return [t for t in terms if re.search(rf"(?<![\w']){re.escape(t)}(?![\w'])", text, re.I)]
+
+
+def _lint(text: str, topic: str, lint_cfg: dict) -> str | None:
+    """A note naming what makes this draft weak, or None. Weak drafts get one regeneration."""
+    name = _band_opener(text, _music_facts())
+    if name:
+        return f"Don't open with a band or record name like {name!r}; start somewhere else."
+    if topic in lint_cfg.get("skip_slang_topics", []):
+        return None
+    terms = lint_cfg.get("slang", [])
+    if len(_slang(text, terms)) < lint_cfg.get("min_slang", 0):
+        return "Too little of your slang; work in a couple of your words naturally (like " + ", ".join(terms[:6]) + ")."
+    return None
+
+
 def make_post(
     config: dict,
     recent: list[str],
@@ -343,11 +387,9 @@ def make_post(
         _log({"situation": situation, "topic": topic["name"]})
     prompt += _clock(now)
     month = _past_posts(topic["name"], since=datetime.now() - NAME_LOOKBACK)
+    checks = lambda t: _reused_name(t, month, topic["prompt"]) or _wrong_time(t, now) or _rejection(t, recent, config)
     for attempt in range(2):  # one regeneration if it names something a recent same-topic post did
-        body, why = _draft(
-            _with_hint(prompt, hint), budget, recent, length, earlier,
-            lambda t: _reused_name(t, month, topic["prompt"]) or _wrong_time(t, now) or _rejection(t, recent, config),
-        )
+        body, why = _draft(_with_hint(prompt, hint), budget, recent, length, earlier, checks)
         if body is None:
             return None, f"{topic['name']}: {why}"
         name = _reused_name(body, month, topic["prompt"])
@@ -357,6 +399,13 @@ def make_post(
         _log({"retry": f"name from a recent same-topic post: {name}", "attempt": attempt + 1, "text": body})
     else:
         return None, f"{topic['name']}: still names {name!r} from a recent post — {body!r}"
+    note = _lint(body, topic["name"], posts_cfg.get("lint") or {})
+    if note:  # one regeneration; the second draft is kept either way (falls back to the first)
+        print(f"draft linted ({note}): {body!r}")
+        _log({"retry": f"lint: {note}", "text": body})
+        noted = _with_hint(prompt + f"\n\nNote on your last draft: {note}", hint)
+        second, _ = _draft(noted, budget, recent, length, earlier, checks)
+        body = second or body
     reason = _rejection(body, recent, config)
     if reason:
         return None, f"{topic['name']}: {reason} — {body!r}"
